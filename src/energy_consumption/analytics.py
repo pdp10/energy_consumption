@@ -30,6 +30,20 @@ def combine_daily_consumption(
     mel_by_date = {row["date"]: row for row in melcloud_daily}
     wx_by_date = {row["date"]: row for row in (weather_daily or [])}
 
+    # Compute a period fallback rate (p/kWh) for days where MELCloud has kWh
+    # but Octopus smart meter data hasn't settled yet.
+    rated_days = [
+        (float(r["total_house_kwh"]), float(r["usage_cost_gbp"]))
+        for r in octopus_daily
+        if r.get("usage_cost_gbp") is not None and float(r.get("total_house_kwh", 0.0)) > 0.0
+    ]
+    period_fallback_rate_p: float | None = None
+    if rated_days:
+        sum_kwh = sum(k for k, _ in rated_days)
+        sum_cost = sum(c for _, c in rated_days)
+        if sum_kwh > 0.0:
+            period_fallback_rate_p = sum_cost * 100.0 / sum_kwh
+
     combined: list[dict[str, Any]] = []
     cursor = start_date
     while cursor <= end_date:
@@ -65,11 +79,16 @@ def combine_daily_consumption(
         total_cost_gbp = oct_row.get("total_cost_gbp") if oct_row else None
         avg_unit_rate_p = oct_row.get("avg_unit_rate_p") if oct_row else None
 
+        effective_rate_p = (
+            float(avg_unit_rate_p) if avg_unit_rate_p is not None else period_fallback_rate_p
+        )
         hp_est_cost_gbp: float | None = None
         rem_est_cost_gbp: float | None = None
-        if usage_cost_gbp is not None and avg_unit_rate_p is not None:
-            hp_est_cost_gbp = round(heat_pump * float(avg_unit_rate_p) / 100.0, 3)
+        if usage_cost_gbp is not None and effective_rate_p is not None:
+            hp_est_cost_gbp = round(heat_pump * effective_rate_p / 100.0, 3)
             rem_est_cost_gbp = round(max(0.0, float(usage_cost_gbp) - hp_est_cost_gbp), 3)
+        elif has_melcloud and heat_pump > 0.0 and effective_rate_p is not None:
+            hp_est_cost_gbp = round(heat_pump * effective_rate_p / 100.0, 3)
 
         combined.append(
             {

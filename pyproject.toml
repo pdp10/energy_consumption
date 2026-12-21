@@ -107,7 +107,7 @@ markers = [
 
 [tool.coverage.run]
 source = ["energy_consumption"]
-omit = ["src/energy_consumption/dashboard.py"]
+omit = ["*/dashboard.py", "*\\dashboard.py"]
 
 [tool.coverage.report]
 show_missing = true

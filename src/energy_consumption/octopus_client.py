@@ -247,21 +247,46 @@ def fetch_account_electricity_tariff(
         payload = response.json()
 
         matched_agreements: list[dict[str, Any]] = []
+        fallback_import_agreements: list[dict[str, Any]] = []
+        target_mpan = config.mpan.replace(" ", "").strip()
         for prop in payload.get("properties", []):
             for emp in prop.get("electricity_meter_points", []):
-                if str(emp.get("mpan", "")).strip() == config.mpan:
-                    matched_agreements.extend(emp.get("agreements", []))
+                emp_mpan = str(emp.get("mpan", "")).replace(" ", "").strip()
+                agreements = emp.get("agreements") or []
+                if emp_mpan == target_mpan:
+                    matched_agreements.extend(agreements)
+                elif not emp.get("is_export", False):
+                    fallback_import_agreements.extend(agreements)
 
-        if not matched_agreements:
+        candidates = matched_agreements or fallback_import_agreements
+        if not candidates:
             return None
 
-        # Prefer an open-ended (active) agreement, else the one with the latest valid_from.
-        active = [a for a in matched_agreements if not a.get("valid_to")]
-        chosen = (
-            active[-1]
-            if active
-            else sorted(matched_agreements, key=lambda a: str(a.get("valid_from", "")))[-1]
-        )
+        now_utc = datetime.now(UTC)
+
+        def _agreement_window(ag: dict[str, Any]) -> tuple[datetime, datetime | None]:
+            vf = (
+                _parse_iso_timestamp(str(ag["valid_from"])).astimezone(UTC)
+                if ag.get("valid_from")
+                else datetime.min.replace(tzinfo=UTC)
+            )
+            vt = (
+                _parse_iso_timestamp(str(ag["valid_to"])).astimezone(UTC)
+                if ag.get("valid_to")
+                else None
+            )
+            return vf, vt
+
+        # Prefer agreements currently active at now_utc (handles both open-ended
+        # variable tariffs and fixed-term tariffs with a future valid_to, while
+        # ignoring upcoming future renewals that haven't started yet).
+        currently_active = [
+            ag
+            for ag in candidates
+            if (win := _agreement_window(ag))[0] <= now_utc and (win[1] is None or win[1] > now_utc)
+        ]
+        pool = currently_active or candidates
+        chosen = sorted(pool, key=lambda ag: _agreement_window(ag)[0])[-1]
         tariff_code = str(chosen.get("tariff_code", "")).strip()
         if not tariff_code:
             return None
@@ -308,6 +333,7 @@ def fetch_tariff_unit_rates(
     raw_rates: list[dict[str, Any]] = []
     try:
         pages = 0
+        tried_day_fallback = False
         while url is not None:
             if pages >= max_pages:
                 break
@@ -317,6 +343,15 @@ def fetch_tariff_unit_rates(
                 raise OctopusAPIError(
                     f"Network error fetching Octopus tariff rates: {exc}"
                 ) from exc
+            if resp.status_code == 404 and pages == 0 and not tried_day_fallback:
+                # 2-register tariffs (E-2R-...) expose day-unit-rates/ instead of
+                # standard-unit-rates/.
+                tried_day_fallback = True
+                url = (
+                    f"{base_url.rstrip('/')}/products/{product_code}/"
+                    f"electricity-tariffs/{tariff_code}/day-unit-rates/"
+                )
+                continue
             _raise_for_octopus_status(resp)
             data = resp.json()
             results = data.get("results")
@@ -330,8 +365,17 @@ def fetch_tariff_unit_rates(
         if owns_session:
             http.close()
 
+    # Prefer DIRECT_DEBIT (or unspecified) when Octopus returns duplicate rows
+    # for DIRECT_DEBIT vs NON_DIRECT_DEBIT on the same validity window.
+    has_dd = any(item.get("payment_method") == "DIRECT_DEBIT" for item in raw_rates)
+    filtered_rates = (
+        [item for item in raw_rates if item.get("payment_method") in (None, "DIRECT_DEBIT")]
+        if has_dd
+        else raw_rates
+    )
+
     normalized: list[dict[str, Any]] = []
-    for item in raw_rates:
+    for item in filtered_rates:
         vf_raw = item.get("valid_from")
         val = item.get("value_inc_vat")
         if vf_raw is None or val is None:

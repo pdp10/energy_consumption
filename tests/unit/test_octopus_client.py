@@ -277,6 +277,83 @@ class TestOctopusClient(unittest.TestCase):
         self.assertAlmostEqual(daily[0]["total_cost_gbp"], 1.40)
         self.assertAlmostEqual(daily[0]["avg_unit_rate_p"], 20.0)
 
+    def test_tariff_handles_fixed_agreement_direct_debit_and_day_rate_fallback(self) -> None:
+        cfg = OctopusConfig(
+            api_key="sk_live_test",
+            mpan="1234567890123",
+            serial="12A3456789",
+            account_number="A-1234ABCD",
+        )
+        mock_session = MagicMock()
+        mock_session.get.return_value = _FakeResponse(
+            200,
+            {
+                "properties": [
+                    {
+                        "electricity_meter_points": [
+                            {
+                                "mpan": "1234567890123",
+                                "agreements": [
+                                    {
+                                        "tariff_code": "E-1R-FIX-OLD-24-01-01-C",
+                                        "valid_from": "2024-01-01T00:00:00Z",
+                                        "valid_to": "2025-01-01T00:00:00Z",
+                                    },
+                                    {
+                                        "tariff_code": "E-1R-FIX-ACTIVE-25-01-01-C",
+                                        "valid_from": "2025-01-01T00:00:00Z",
+                                        "valid_to": "2028-01-01T00:00:00Z",
+                                    },
+                                    {
+                                        "tariff_code": "E-1R-FUTURE-RENEWAL-28-01-01-C",
+                                        "valid_from": "2028-01-01T00:00:00Z",
+                                        "valid_to": None,
+                                    },
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            },
+        )
+        tariff = fetch_account_electricity_tariff(cfg, session=mock_session)
+        assert tariff is not None
+        self.assertEqual(tariff.tariff_code, "E-1R-FIX-ACTIVE-25-01-01-C")
+
+        # 404 on standard-unit-rates -> falls back to day-unit-rates and prefers DIRECT_DEBIT.
+        mock_session.get.side_effect = [
+            _FakeResponse(404, text="not found"),
+            _FakeResponse(
+                200,
+                {
+                    "next": None,
+                    "results": [
+                        {
+                            "valid_from": "2026-06-01T00:00:00Z",
+                            "valid_to": None,
+                            "value_inc_vat": 28.0,
+                            "payment_method": "NON_DIRECT_DEBIT",
+                        },
+                        {
+                            "valid_from": "2026-06-01T00:00:00Z",
+                            "valid_to": None,
+                            "value_inc_vat": 25.0,
+                            "payment_method": "DIRECT_DEBIT",
+                        },
+                    ],
+                },
+            ),
+        ]
+        rates = fetch_tariff_unit_rates(
+            "VAR-22-11-01",
+            "E-2R-VAR-22-11-01-C",
+            date(2026, 6, 1),
+            date(2026, 6, 1),
+            session=mock_session,
+        )
+        self.assertEqual(len(rates), 1)
+        self.assertAlmostEqual(rates[0]["value_inc_vat_p"], 25.0)
+
 
 if __name__ == "__main__":
     unittest.main()

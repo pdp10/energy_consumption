@@ -141,6 +141,7 @@ def cached_fetch_octopus(
 
     # Resolve optional tariff rates & standing charge
     tariff_label: str | None = None
+    tariff_error: str | None = None
     unit_rates: list[dict[str, Any]] | None = None
     standing_charge_p: float | None = _config.standing_charge_p
 
@@ -152,13 +153,23 @@ def cached_fetch_octopus(
             if tariff_info is not None:
                 tariff_code = tariff_info.tariff_code
                 product_code = tariff_info.product_code
-        except OctopusAPIError:
+            else:
+                tariff_error = (
+                    f"No active electricity tariff agreement found on Octopus "
+                    f"account `{_config.account_number}`."
+                )
+        except OctopusAPIError as exc:
+            tariff_error = str(exc)
             tariff_code = None
 
     if tariff_code and not product_code:
         try:
             product_code = extract_product_code(tariff_code)
-        except ValueError:
+        except ValueError as exc:
+            tariff_error = (
+                f"{exc}. Use a full Octopus tariff code such as "
+                "`E-1R-COSY-22-12-08-C`, or set a fallback flat rate."
+            )
             product_code = None
 
     if product_code and tariff_code:
@@ -172,12 +183,23 @@ def cached_fetch_octopus(
                 timezone_name=_config.timezone_name,
                 base_url=_config.base_url,
             )
-            if standing_charge_p is None:
+            if not unit_rates:
+                tariff_error = (
+                    f"Octopus returned 0 unit-rate intervals for `{tariff_code}` "
+                    f"({fetch_start} → {fetch_end})."
+                )
+        except OctopusAPIError as exc:
+            tariff_error = str(exc)
+            unit_rates = None
+
+        # Fetch standing charge independently so a failure never clears unit_rates.
+        if standing_charge_p is None:
+            try:
                 standing_charge_p = fetch_standing_charge(
                     product_code, tariff_code, base_url=_config.base_url
                 )
-        except OctopusAPIError:
-            unit_rates = None
+            except OctopusAPIError:
+                pass
     elif _config.flat_unit_rate_p is not None:
         tariff_label = f"Flat rate ({_config.flat_unit_rate_p:.2f} p/kWh)"
 
@@ -192,6 +214,7 @@ def cached_fetch_octopus(
         "half_hourly": enriched_hh,
         "daily": daily,
         "tariff_label": tariff_label,
+        "tariff_error": tariff_error,
         "standing_charge_p": standing_charge_p,
         "api_calls_made": api_calls,
         "fetched_at_utc": datetime.now(UTC).isoformat(),
@@ -1377,6 +1400,7 @@ def main(settings: AppSettings | None = None) -> None:
     melcloud_requests = 0
     octopus_calls = 0
     tariff_label: str | None = None
+    tariff_error: str | None = None
     weather_daily_all: list[dict[str, Any]] = []
 
     if demo_mode:
@@ -1461,6 +1485,7 @@ def main(settings: AppSettings | None = None) -> None:
         oct_daily_all = oct_payload["daily"]
         mel_daily_all = mel_payload["daily"]
         tariff_label = oct_payload.get("tariff_label")
+        tariff_error = oct_payload.get("tariff_error")
         octopus_calls = int(oct_payload.get("api_calls_made", 0))
         octopus_fetched_at = oct_payload.get("fetched_at_utc")
         melcloud_fetched_at = mel_payload.get("fetched_at_utc")
@@ -1591,6 +1616,7 @@ def main(settings: AppSettings | None = None) -> None:
                 "heat_pump_share_pct",
                 "daily_cop",
                 "total_cost_gbp",
+                "heat_pump_est_cost_gbp",
                 "temp_mean_c",
                 "octopus_intervals",
             ]
@@ -1605,6 +1631,7 @@ def main(settings: AppSettings | None = None) -> None:
                     "heat_pump_share_pct": "HP Share (%)",
                     "daily_cop": "Daily COP",
                     "total_cost_gbp": "Total Cost (£)",
+                    "heat_pump_est_cost_gbp": "HP Est. Cost (£)",
                     "temp_mean_c": "Outdoor Temp (°C)",
                     "octopus_intervals": "Octopus Slots",
                 }
@@ -1669,12 +1696,17 @@ def main(settings: AppSettings | None = None) -> None:
 
     with tab_cost:
         st.subheader("Electricity Tariff & Cost Breakdown")
+        if tariff_error:
+            st.warning(f"Tariff lookup issue: {tariff_error}")
         if summary["total_cost_gbp"] is None:
             st.info(
                 "Add your **Octopus Account Number** (auto-detects Cosy/Agile/Flexible "
                 "rates), a **Tariff Code**, or a **Fallback Flat Unit Rate** in "
                 "**⚙️ Settings** to enable £/day cost calculations."
             )
+            if st.button("⚙️ Configure Tariff in Settings", key="open_tariff_settings"):
+                st.session_state["pending_nav_view"] = "⚙️ Settings"
+                st.rerun()
         else:
             st.caption(f"Active tariff source: `{tariff_label or 'Configured rate'}`")
             k1, k2, k3, k4 = st.columns(4)
