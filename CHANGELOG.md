@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Octopus Tariff & Cost Breakdown (£/day & p/kWh)**: Supports auto-discovery of Octopus electricity tariffs (Cosy, Agile, Intelligent, Flexible) via `OCTOPUS_ACCOUNT_NUMBER`, tariff code overrides, or fallback flat rates to compute daily electricity costs and effective average p/kWh.
 - **Outdoor Temperature Overlay (Open-Meteo)**: Free, keyless weather client (`energy_consumption.weather_client`) with town/postcode geocoding, daily temperature overlay on the comparison chart, and a COP vs. Outdoor Temperature scatter plot.
 - **Persistent Local SQLite Delta Cache**: Stores completed historical Octopus, MELCloud, and weather days in platform-native local storage so subsequent launches only fetch missing/recent days.
-- **GUI Settings Menu & OS Keyring Support**: Configure credentials, tariff options, weather coordinates, and optional OS keyring storage (GNOME Keyring, macOS Keychain, Windows Credential Manager) directly in **⚙️ Settings**, complete with a **Test Connections** tool.
+- **Strong Local Credential Encryption (AES-256-GCM + Scrypt)**: All sensitive credentials saved via **⚙️ Settings** (or `save_env_settings`) are encrypted at rest as `enc:v1:` AES-256-GCM ciphertexts with random 96-bit nonces and field-bound AAD—supporting both automatic 256-bit master keys (stored in OS Keyring: GNOME Keyring, macOS Keychain, Windows Credential Manager) and optional memory-hard **Scrypt** Master Passphrase mode (zero key stored on disk, with session unlock/lock UI).
 - **Server Lifecycle Controls**: Added sidebar **⏻ Stop Dashboard** button and CLI `--open-if-running`, `--stop`, and `--status` flags across Linux, macOS, and Windows.
 
 ## [0.1.0] - 2026-12-21

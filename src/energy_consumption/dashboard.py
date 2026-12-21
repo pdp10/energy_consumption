@@ -659,17 +659,81 @@ def build_daily_profile_chart(hh_df: pd.DataFrame) -> go.Figure:
     return fig
 
 
+def _encryption_status_label(app_settings: AppSettings) -> str:
+    """Return a readable summary of the active credential encryption mode."""
+    if app_settings.encryption_mode == "passphrase":
+        return "AES-256-GCM + Scrypt Master Passphrase (zero key on disk)"
+    if app_settings.encryption_mode == "auto":
+        if app_settings.key_storage == "keyring":
+            return f"AES-256-GCM (256-bit key in {_os_keyring_label()})"
+        return "AES-256-GCM (256-bit key in owner-only .master.key)"
+    return "Plaintext .env (save in Settings to encrypt with AES-256-GCM)"
+
+
+def render_unlock_prompt(app_settings: AppSettings) -> None:
+    """Render an unlock screen for passphrase-encrypted credentials."""
+    st.subheader("🔐 Unlock Encrypted Credentials")
+    st.info(
+        "Your credentials are encrypted locally with **AES-256-GCM + Scrypt**. "
+        "Enter your master passphrase to unlock them in memory for this session."
+    )
+    if app_settings.encryption_error:
+        st.error(app_settings.encryption_error)
+
+    with st.form("unlock_vault_form"):
+        entered = (
+            st.text_input(
+                "Master Passphrase",
+                value="",
+                type="password",
+                placeholder="Enter your master passphrase",
+            )
+            or ""
+        )
+        unlock_clicked = st.form_submit_button(
+            "🔓 Unlock Credentials", type="primary", use_container_width=True
+        )
+
+    if unlock_clicked:
+        if not entered:
+            st.warning("Please enter your master passphrase.")
+        else:
+            st.session_state["vault_passphrase"] = entered
+            st.rerun()
+
+    st.caption(
+        "You can also switch to **Demo Mode** or manage/reset credentials in **⚙️ Settings**."
+    )
+
+
 def render_settings_page(app_settings: AppSettings) -> None:
-    """Render the GUI Settings page for credentials, tariff, weather, and keyring."""
-    st.subheader("⚙️ Settings & Credentials")
+    """Render the GUI Settings page for encrypted credentials, tariff, and weather."""
+    st.subheader("⚙️ Settings & Encrypted Credentials")
     target_env = _writable_env_path()
     active_env = _default_env_path()
     keyring_ready = is_keyring_available()
 
     st.caption(
-        f"Non-secret preferences are stored locally in `{target_env}` (mode `0600`). "
-        "Secrets stay local on your machine and are sent only to Octopus Energy and MELCloud."
+        f"Credentials are encrypted locally with **AES-256-GCM** before being written "
+        f"to `{target_env}` (mode `0600` on Linux/macOS) and are sent only to "
+        "Octopus Energy and MELCloud."
     )
+    st.caption(f"🔒 Active protection: **{_encryption_status_label(app_settings)}**")
+
+    if app_settings.credentials_locked:
+        render_unlock_prompt(app_settings)
+        with st.expander("Forgot Passphrase? Reset Saved Credentials", expanded=False):
+            st.warning(
+                f"Clears encrypted credentials from `{target_env}` so you can "
+                "re-enter them with a new passphrase or automatic key."
+            )
+            if st.button("🗑️ Reset Encrypted Credentials", type="secondary"):
+                clear_env_credentials(target_env, update_process_env=True)
+                st.session_state.pop("vault_passphrase", None)
+                cached_fetch_octopus.clear()
+                cached_fetch_melcloud.clear()
+                st.rerun()
+        return
 
     if active_env is not None and active_env != target_env:
         st.info(
@@ -702,11 +766,14 @@ def render_settings_page(app_settings: AppSettings) -> None:
     with st.expander("🔍 Look up Weather Coordinates by Town / Postcode (Open-Meteo)"):
         geo_col1, geo_col2 = st.columns([3, 1])
         with geo_col1:
-            geo_query = st.text_input(
-                "Town, city, or UK postcode prefix",
-                value=existing_wx.location_name if existing_wx else "",
-                placeholder="e.g. Oxford, Bristol, Edinburgh",
-                key="geo_lookup_query",
+            geo_query = (
+                st.text_input(
+                    "Town, city, or UK postcode prefix",
+                    value=existing_wx.location_name if existing_wx else "",
+                    placeholder="e.g. Oxford, Bristol, Edinburgh",
+                    key="geo_lookup_query",
+                )
+                or ""
             )
         with geo_col2:
             st.write("")
@@ -726,142 +793,213 @@ def render_settings_page(app_settings: AppSettings) -> None:
                 except (ValueError, WeatherAPIError) as exc:
                     st.error(str(exc))
 
-    default_wx_name = st.session_state.get(
-        "pending_weather_loc", existing_wx.location_name if existing_wx else ""
+    default_wx_name = str(
+        st.session_state.get(
+            "pending_weather_loc", existing_wx.location_name if existing_wx else ""
+        )
     )
-    default_wx_lat = st.session_state.get(
-        "pending_weather_lat",
-        f"{existing_wx.latitude:.4f}" if existing_wx else "",
+    default_wx_lat = str(
+        st.session_state.get(
+            "pending_weather_lat",
+            f"{existing_wx.latitude:.4f}" if existing_wx else "",
+        )
     )
-    default_wx_lon = st.session_state.get(
-        "pending_weather_lon",
-        f"{existing_wx.longitude:.4f}" if existing_wx else "",
+    default_wx_lon = str(
+        st.session_state.get(
+            "pending_weather_lon",
+            f"{existing_wx.longitude:.4f}" if existing_wx else "",
+        )
     )
 
     with st.form("credentials_settings_form"):
         st.markdown("#### Octopus Energy REST API")
-        oct_api_key = st.text_input(
-            "Octopus API Key (`OCTOPUS_API_KEY`)",
-            value="",
-            type="password",
-            placeholder=(
-                "Saved — leave blank to keep current key"
-                if existing_oct is not None
-                else "sk_live_..."
-            ),
+        oct_api_key = (
+            st.text_input(
+                "Octopus API Key (`OCTOPUS_API_KEY`)",
+                value="",
+                type="password",
+                placeholder=(
+                    "Encrypted & saved — leave blank to keep current key"
+                    if existing_oct is not None
+                    else "sk_live_..."
+                ),
+            )
+            or ""
         )
         oct_col1, oct_col2 = st.columns(2)
         with oct_col1:
-            oct_mpan = st.text_input(
-                "Electricity MPAN (`OCTOPUS_MPAN`)",
-                value=existing_oct.mpan if existing_oct is not None else "",
-                placeholder="13-digit MPAN",
+            oct_mpan = (
+                st.text_input(
+                    "Electricity MPAN (`OCTOPUS_MPAN`)",
+                    value=existing_oct.mpan if existing_oct is not None else "",
+                    placeholder="13-digit MPAN",
+                )
+                or ""
             )
         with oct_col2:
-            oct_serial = st.text_input(
-                "Meter Serial Number (`OCTOPUS_SERIAL`)",
-                value=existing_oct.serial if existing_oct is not None else "",
-                placeholder="e.g. 12A3456789",
+            oct_serial = (
+                st.text_input(
+                    "Meter Serial Number (`OCTOPUS_SERIAL`)",
+                    value=existing_oct.serial if existing_oct is not None else "",
+                    placeholder="e.g. 12A3456789",
+                )
+                or ""
             )
 
         st.markdown("##### Optional Tariff & Cost Settings (£/day)")
         t_col1, t_col2 = st.columns(2)
         with t_col1:
-            oct_account = st.text_input(
-                "Octopus Account Number (`OCTOPUS_ACCOUNT_NUMBER`)",
-                value=(existing_oct.account_number or "" if existing_oct is not None else ""),
-                placeholder="e.g. A-1234ABCD (auto-detects Cosy/Agile/Flexible)",
+            oct_account = (
+                st.text_input(
+                    "Octopus Account Number (`OCTOPUS_ACCOUNT_NUMBER`)",
+                    value=(existing_oct.account_number or "" if existing_oct is not None else ""),
+                    placeholder="e.g. A-1234ABCD (auto-detects Cosy/Agile/Flexible)",
+                )
+                or ""
             )
-            flat_rate = st.text_input(
-                "Fallback Flat Unit Rate p/kWh (`OCTOPUS_UNIT_RATE_P`)",
-                value=(
-                    str(existing_oct.flat_unit_rate_p)
-                    if (existing_oct and existing_oct.flat_unit_rate_p is not None)
-                    else ""
-                ),
-                placeholder="Optional, e.g. 24.5",
+            flat_rate = (
+                st.text_input(
+                    "Fallback Flat Unit Rate p/kWh (`OCTOPUS_UNIT_RATE_P`)",
+                    value=(
+                        str(existing_oct.flat_unit_rate_p)
+                        if (existing_oct and existing_oct.flat_unit_rate_p is not None)
+                        else ""
+                    ),
+                    placeholder="Optional, e.g. 24.5",
+                )
+                or ""
             )
         with t_col2:
-            oct_tariff = st.text_input(
-                "Tariff Code Override (`OCTOPUS_TARIFF_CODE`)",
-                value=(existing_oct.tariff_code or "" if existing_oct is not None else ""),
-                placeholder="Optional, e.g. E-1R-COSY-22-12-08-C",
+            oct_tariff = (
+                st.text_input(
+                    "Tariff Code Override (`OCTOPUS_TARIFF_CODE`)",
+                    value=(existing_oct.tariff_code or "" if existing_oct is not None else ""),
+                    placeholder="Optional, e.g. E-1R-COSY-22-12-08-C",
+                )
+                or ""
             )
-            standing_chg = st.text_input(
-                "Standing Charge p/day (`OCTOPUS_STANDING_CHARGE_P`)",
-                value=(
-                    str(existing_oct.standing_charge_p)
-                    if (existing_oct and existing_oct.standing_charge_p is not None)
-                    else ""
-                ),
-                placeholder="Optional, e.g. 60.0",
+            standing_chg = (
+                st.text_input(
+                    "Standing Charge p/day (`OCTOPUS_STANDING_CHARGE_P`)",
+                    value=(
+                        str(existing_oct.standing_charge_p)
+                        if (existing_oct and existing_oct.standing_charge_p is not None)
+                        else ""
+                    ),
+                    placeholder="Optional, e.g. 60.0",
+                )
+                or ""
             )
 
         st.divider()
         st.markdown("#### Mitsubishi Electric MELCloud")
         mel_col1, mel_col2 = st.columns(2)
         with mel_col1:
-            mel_email = st.text_input(
-                "MELCloud Email (`MELCLOUD_EMAIL`)",
-                value=existing_mel.email if existing_mel is not None else "",
-                placeholder="you@example.com",
+            mel_email = (
+                st.text_input(
+                    "MELCloud Email (`MELCLOUD_EMAIL`)",
+                    value=existing_mel.email if existing_mel is not None else "",
+                    placeholder="you@example.com",
+                )
+                or ""
             )
         with mel_col2:
-            mel_password = st.text_input(
-                "MELCloud Password (`MELCLOUD_PASSWORD`)",
-                value="",
-                type="password",
-                placeholder=(
-                    "Saved — leave blank to keep current password"
-                    if existing_mel is not None
-                    else "Your MELCloud password"
-                ),
+            mel_password = (
+                st.text_input(
+                    "MELCloud Password (`MELCLOUD_PASSWORD`)",
+                    value="",
+                    type="password",
+                    placeholder=(
+                        "Encrypted & saved — leave blank to keep current password"
+                        if existing_mel is not None
+                        else "Your MELCloud password"
+                    ),
+                )
+                or ""
             )
 
         st.divider()
         st.markdown("#### Outdoor Weather & Regional Settings")
         w_col1, w_col2, w_col3 = st.columns(3)
         with w_col1:
-            wx_loc_input = st.text_input(
-                "Location Label (`WEATHER_LOCATION`)",
-                value=default_wx_name,
-                placeholder="e.g. Oxford, UK",
+            wx_loc_input = (
+                st.text_input(
+                    "Location Label (`WEATHER_LOCATION`)",
+                    value=default_wx_name,
+                    placeholder="e.g. Oxford, UK",
+                )
+                or ""
             )
         with w_col2:
-            wx_lat_input = st.text_input(
-                "Latitude (`WEATHER_LATITUDE`)",
-                value=default_wx_lat,
-                placeholder="e.g. 51.7520",
+            wx_lat_input = (
+                st.text_input(
+                    "Latitude (`WEATHER_LATITUDE`)",
+                    value=default_wx_lat,
+                    placeholder="e.g. 51.7520",
+                )
+                or ""
             )
         with w_col3:
-            wx_lon_input = st.text_input(
-                "Longitude (`WEATHER_LONGITUDE`)",
-                value=default_wx_lon,
-                placeholder="e.g. -1.2577",
+            wx_lon_input = (
+                st.text_input(
+                    "Longitude (`WEATHER_LONGITUDE`)",
+                    value=default_wx_lon,
+                    placeholder="e.g. -1.2577",
+                )
+                or ""
             )
 
-        tz_input = st.text_input(
-            "Local Timezone (`LOCAL_TIMEZONE`)",
-            value=app_settings.timezone_name,
-            help="IANA timezone used to group half-hourly Octopus readings into days.",
+        tz_input = (
+            st.text_input(
+                "Local Timezone (`LOCAL_TIMEZONE`)",
+                value=app_settings.timezone_name,
+                help="IANA timezone used to group half-hourly Octopus readings into days.",
+            )
+            or ""
         )
 
+        st.divider()
+        st.markdown("#### 🔐 Local Credential Encryption (AES-256-GCM)")
         keyring_label = _os_keyring_label()
-        use_keyring_input = st.checkbox(
-            f"🔐 Store secrets in OS Keyring ({keyring_label})",
-            value=app_settings.use_system_keyring if keyring_ready else False,
-            disabled=not keyring_ready,
-            help=(
-                f"Stores OCTOPUS_API_KEY and MELCLOUD_PASSWORD in {keyring_label} "
-                "instead of plaintext in .env."
-                if keyring_ready
-                else "No system keyring backend detected in this environment; "
-                "secrets will be saved in .env (mode 0600 on Linux/macOS)."
-            ),
+        auto_label = (
+            f"Automatic AES-256-GCM (256-bit key in {keyring_label})"
+            if keyring_ready
+            else "Automatic AES-256-GCM (256-bit key in local 0600 .master.key)"
         )
+        passphrase_label = "Master Passphrase AES-256-GCM + Scrypt (zero key stored on disk)"
+        enc_choice = st.radio(
+            "Encryption key management",
+            options=[auto_label, passphrase_label],
+            index=1 if app_settings.encryption_mode == "passphrase" else 0,
+        )
+        p_col1, p_col2 = st.columns(2)
+        with p_col1:
+            new_passphrase = (
+                st.text_input(
+                    "Master Passphrase (only for Passphrase mode)",
+                    value="",
+                    type="password",
+                    placeholder=(
+                        "Leave blank to keep current session passphrase"
+                        if app_settings.encryption_mode == "passphrase"
+                        else "At least 10 characters recommended"
+                    ),
+                )
+                or ""
+            )
+        with p_col2:
+            confirm_passphrase = (
+                st.text_input(
+                    "Confirm Master Passphrase",
+                    value="",
+                    type="password",
+                    placeholder="Re-enter passphrase",
+                )
+                or ""
+            )
 
         save_submitted = st.form_submit_button(
-            "💾 Save Settings", type="primary", use_container_width=True
+            "🔒 Encrypt & Save Settings", type="primary", use_container_width=True
         )
 
     if save_submitted:
@@ -875,7 +1013,6 @@ def render_settings_page(app_settings: AppSettings) -> None:
             )
             return
 
-        # Validate optional numeric fields before writing
         for label, raw in [
             ("Flat Unit Rate", flat_rate),
             ("Standing Charge", standing_chg),
@@ -888,6 +1025,23 @@ def render_settings_page(app_settings: AppSettings) -> None:
                 except ValueError:
                     st.error(f"{label} must be a valid number (got `{raw}`).")
                     return
+
+        effective_passphrase: str | None = None
+        if enc_choice == passphrase_label:
+            if new_passphrase:
+                if len(new_passphrase) < 8:
+                    st.error("Master passphrase must be at least 8 characters long.")
+                    return
+                if new_passphrase != confirm_passphrase:
+                    st.error("Master passphrases do not match.")
+                    return
+                effective_passphrase = new_passphrase
+            else:
+                session_pw = str(st.session_state.get("vault_passphrase") or "")
+                if not session_pw:
+                    st.error("Please enter and confirm a master passphrase.")
+                    return
+                effective_passphrase = session_pw
 
         resolved_oct_key = oct_api_key.strip() or (
             existing_oct.api_key if existing_oct is not None else ""
@@ -922,11 +1076,17 @@ def render_settings_page(app_settings: AppSettings) -> None:
                 target_env,
                 updates,
                 update_process_env=True,
-                use_system_keyring=use_keyring_input,
+                encrypt=True,
+                passphrase=effective_passphrase,
             )
         except OSError as exc:
             st.error(f"Could not save settings to `{target_env}`: {exc}")
             return
+
+        if effective_passphrase is not None:
+            st.session_state["vault_passphrase"] = effective_passphrase
+        else:
+            st.session_state.pop("vault_passphrase", None)
 
         for k in ("pending_weather_loc", "pending_weather_lat", "pending_weather_lon"):
             st.session_state.pop(k, None)
@@ -935,17 +1095,22 @@ def render_settings_page(app_settings: AppSettings) -> None:
         cached_fetch_melcloud.clear()
         cached_fetch_weather.clear()
 
-        updated_settings = load_settings(env_file=saved_path, override_dotenv=True)
-        storage_note = "OS Keyring + .env (0600)" if use_keyring_input else f"`{saved_path}` (0600)"
+        updated_settings = load_settings(
+            env_file=saved_path,
+            override_dotenv=True,
+            passphrase=effective_passphrase,
+        )
         if updated_settings.is_live_ready:
             st.session_state["demo_mode_toggle"] = False
             st.session_state["settings_saved_notice"] = (
-                f"Saved settings to {storage_note}. Live mode is ready!"
+                f"Encrypted & saved all credentials to `{saved_path}` "
+                f"({_encryption_status_label(updated_settings)})."
             )
         else:
             missing_str = ", ".join(updated_settings.missing_env_vars)
             st.session_state["settings_saved_notice"] = (
-                f"Saved partial settings to {storage_note}. Still missing: {missing_str}."
+                f"Encrypted & saved partial settings to `{saved_path}`. "
+                f"Still missing: {missing_str}."
             )
         st.rerun()
 
@@ -1021,7 +1186,11 @@ def main(settings: AppSettings | None = None) -> None:
         "for Octopus Energy + MELCloud Air-to-Water heat pumps."
     )
 
-    app_settings = settings or load_settings(env_file=_default_env_path())
+    session_passphrase = st.session_state.get("vault_passphrase")
+    app_settings = settings or load_settings(
+        env_file=_default_env_path(),
+        passphrase=str(session_passphrase) if session_passphrase else None,
+    )
     has_live_creds = app_settings.is_live_ready
     tz_name = app_settings.timezone_name
 
@@ -1160,6 +1329,11 @@ def main(settings: AppSettings | None = None) -> None:
                 st.session_state["last_manual_refresh_ts"] = time.monotonic()
                 st.rerun()
 
+        if app_settings.encryption_mode == "passphrase" and not app_settings.credentials_locked:
+            if st.button("🔒 Lock Credentials", use_container_width=True):
+                st.session_state.pop("vault_passphrase", None)
+                st.rerun()
+
         if st.button(
             "⏻ Stop Dashboard",
             use_container_width=True,
@@ -1173,6 +1347,10 @@ def main(settings: AppSettings | None = None) -> None:
             "Completed past days are persisted in local SQLite so reopening "
             "the app only fetches new days."
         )
+
+    if not demo_mode and app_settings.credentials_locked:
+        render_unlock_prompt(app_settings)
+        st.stop()
 
     if not demo_mode and not has_live_creds:
         st.warning(
@@ -1584,12 +1762,8 @@ def main(settings: AppSettings | None = None) -> None:
                 f"{_format_fetched_time(melcloud_fetched_at)} "
                 f"({melcloud_requests} live report call(s))"
             )
-            st.markdown("**Secret Storage**")
-            st.write(
-                f"OS Keyring ({_os_keyring_label()})"
-                if app_settings.use_system_keyring
-                else f"Local .env (`{_default_env_path() or 'not configured'}`)"
-            )
+            st.markdown("**Credential Encryption**")
+            st.write(_encryption_status_label(app_settings))
 
         if st.button("🧹 Clear Local SQLite Disk Cache"):
             _get_cache_store().clear()

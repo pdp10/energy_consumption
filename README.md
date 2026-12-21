@@ -22,7 +22,7 @@ Works cross-platform on **Linux (Ubuntu LTS), macOS, and Windows** with Python *
   - Persists completed past days locally in a platform-native SQLite cache so reopening days later fetches only missing/recent delta days.
   - Adjusting date filters inside cached history makes **zero** network calls.
   - Ranges `> 28` days are chunked automatically with polite delays, plus a 60-second cooldown guard on manual refreshes.
-- **GUI Settings & OS Keyring**: Configure credentials, tariff options, and weather coordinates right inside **⚙️ Settings** in the browser (saved to your local `.env`, with optional native OS Keyring support: GNOME Keyring on Linux, macOS Keychain, or Windows Credential Manager).
+- **Strong Local Encryption (AES-256-GCM + Scrypt) & GUI Settings**: Configure credentials, tariff options, and weather coordinates right inside **⚙️ Settings** in the browser. All sensitive credentials are encrypted locally with **AES-256-GCM** (random 96-bit nonces + field-bound AAD) using either an automatic 256-bit master key in your native OS Keyring (GNOME Keyring, macOS Keychain, Windows Credential Manager) or an optional **Master Passphrase** derived with memory-hard **Scrypt** (zero key stored on disk).
 - **Demo Mode**: Explore the full UI (including COP, Octopus Cosy pricing, and outdoor weather) before connecting accounts.
 
 ---

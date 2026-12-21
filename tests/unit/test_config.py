@@ -245,11 +245,16 @@ class TestConfig(unittest.TestCase):
             raw_text = target.read_text(encoding="utf-8")
             self.assertIn("# My custom note", raw_text)
             self.assertIn("CUSTOM_VAR=keep_me", raw_text)
+            # Encrypted by default: no plaintext credentials on disk!
+            self.assertNotIn("sk_live_abc#123", raw_text)
+            self.assertNotIn("my pass=word", raw_text)
+            self.assertIn("enc:v1:", raw_text)
 
-            # Verify clean round-trip through load_settings().
+            # Verify clean decrypted round-trip through load_settings().
             with patch.dict(os.environ, {}, clear=True):
                 settings = load_settings(env_file=target)
             self.assertTrue(settings.is_live_ready)
+            self.assertEqual(settings.encryption_mode, "auto")
             assert settings.octopus is not None and settings.melcloud is not None
             self.assertEqual(settings.octopus.api_key, "sk_live_abc#123")
             self.assertEqual(settings.melcloud.password, "my pass=word")
@@ -261,6 +266,49 @@ class TestConfig(unittest.TestCase):
             self.assertIn("LOCAL_TIMEZONE=Europe/London", after_clear)
             self.assertNotIn("OCTOPUS_API_KEY", after_clear)
             self.assertNotIn("MELCLOUD_PASSWORD", after_clear)
+
+    def test_passphrase_encrypted_save_lock_and_unlock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            save_env_settings(
+                env_path,
+                {
+                    "OCTOPUS_API_KEY": "sk_live_vault",
+                    "OCTOPUS_MPAN": "1234567890123",
+                    "OCTOPUS_SERIAL": "12A3456789",
+                    "MELCLOUD_EMAIL": "vault@example.com",
+                    "MELCLOUD_PASSWORD": "ultra-secret-password",
+                },
+                encrypt=True,
+                passphrase="strong-master-passphrase",
+            )
+
+            raw_text = env_path.read_text(encoding="utf-8")
+            self.assertIn("ENCRYPTION_MODE=passphrase", raw_text)
+            self.assertNotIn("sk_live_vault", raw_text)
+            self.assertNotIn("ultra-secret-password", raw_text)
+            self.assertFalse((Path(tmp) / ".master.key").exists())
+
+            # Without passphrase -> locked cleanly.
+            with patch.dict(os.environ, {}, clear=True):
+                locked = load_settings(env_file=env_path)
+            self.assertTrue(locked.credentials_locked)
+            self.assertFalse(locked.is_live_ready)
+
+            # Wrong passphrase -> locked with clear error.
+            with patch.dict(os.environ, {}, clear=True):
+                wrong = load_settings(env_file=env_path, passphrase="wrong-password")
+            self.assertTrue(wrong.credentials_locked)
+            self.assertIsNotNone(wrong.encryption_error)
+
+            # Correct passphrase -> unlocked in memory.
+            with patch.dict(os.environ, {}, clear=True):
+                unlocked = load_settings(env_file=env_path, passphrase="strong-master-passphrase")
+            self.assertFalse(unlocked.credentials_locked)
+            self.assertTrue(unlocked.is_live_ready)
+            assert unlocked.octopus is not None and unlocked.melcloud is not None
+            self.assertEqual(unlocked.octopus.api_key, "sk_live_vault")
+            self.assertEqual(unlocked.melcloud.password, "ultra-secret-password")
 
     def test_keyring_backed_save_strips_secrets_from_dotenv_and_loads_them(self) -> None:
         class _Backend:
@@ -297,19 +345,21 @@ class TestConfig(unittest.TestCase):
                     "WEATHER_LATITUDE": "51.7520",
                     "WEATHER_LONGITUDE": "-1.2577",
                 },
-                use_system_keyring=True,
+                encrypt=True,
                 keyring_module=fake_kr,
             )
 
             raw_text = env_path.read_text(encoding="utf-8")
             self.assertNotIn("sk_live_kr", raw_text)
             self.assertNotIn("kr_password", raw_text)
+            self.assertIn("ENCRYPTION_MODE=auto", raw_text)
             self.assertIn("USE_SYSTEM_KEYRING=true", raw_text)
+            self.assertFalse((Path(tmp) / ".master.key").exists())
 
             with patch.dict(os.environ, {}, clear=True):
                 settings = load_settings(env_file=env_path, keyring_module=fake_kr)
             self.assertTrue(settings.is_live_ready)
-            self.assertTrue(settings.use_system_keyring)
+            self.assertEqual(settings.key_storage, "keyring")
             assert settings.octopus is not None and settings.melcloud is not None
             assert settings.weather is not None
             self.assertEqual(settings.octopus.api_key, "sk_live_kr")

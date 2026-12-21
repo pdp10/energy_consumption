@@ -21,6 +21,14 @@ from energy_consumption.config import (
     load_settings,
     save_env_settings,
 )
+from energy_consumption.crypto import (
+    CredentialCryptoError,
+    CredentialUnlockRequiredError,
+    InvalidPassphraseError,
+    decrypt_value,
+    encrypt_value,
+    is_encrypted_value,
+)
 from energy_consumption.melcloud_client import (
     MelCloudAPIError,
     MelCloudConfig,
@@ -53,7 +61,10 @@ from energy_consumption.weather_client import (
 
 __all__ = [
     "AppSettings",
+    "CredentialCryptoError",
+    "CredentialUnlockRequiredError",
     "EnergyCacheStore",
+    "InvalidPassphraseError",
     "MelCloudAPIError",
     "MelCloudConfig",
     "OctopusAPIError",
@@ -71,8 +82,10 @@ __all__ = [
     "default_cache_db_path",
     "default_config_dir",
     "default_writable_env_path",
+    "decrypt_value",
     "delete_secret",
     "discover_env_file",
+    "encrypt_value",
     "extract_product_code",
     "fetch_account_electricity_tariff",
     "fetch_atw_energy_consumption",
@@ -83,6 +96,7 @@ __all__ = [
     "generate_demo_data",
     "geocode_location",
     "get_secret",
+    "is_encrypted_value",
     "is_keyring_available",
     "load_settings",
     "save_env_settings",

@@ -258,7 +258,7 @@ class TestOctopusClient(unittest.TestCase):
 
         from datetime import datetime
 
-        hh_sample = [
+        hh_sample: list[dict[str, Any]] = [
             {
                 "date": date(2026, 6, 1),
                 "interval_start_utc": datetime(2026, 6, 1, 0, 30, tzinfo=UTC),

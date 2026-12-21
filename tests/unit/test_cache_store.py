@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from typing import Any
 
 from energy_consumption.cache_store import (
     EnergyCacheStore,
@@ -90,7 +91,7 @@ class TestCacheStore(unittest.TestCase):
 
             # Octopus half-hourly
             start_dt = datetime.combine(date(2026, 1, 1), time(0, 0), tzinfo=UTC)
-            oct_rows = [
+            oct_rows: list[dict[str, Any]] = [
                 {
                     "interval_start": start_dt + timedelta(minutes=30 * i),
                     "interval_end": start_dt + timedelta(minutes=30 * (i + 1)),
@@ -110,7 +111,7 @@ class TestCacheStore(unittest.TestCase):
             )
 
             # MELCloud daily including produced heat
-            mel_rows = [
+            mel_rows: list[dict[str, Any]] = [
                 {
                     "date": date(2026, 1, 1),
                     "heating_kwh": 10.0,
@@ -152,7 +153,9 @@ class TestCacheStore(unittest.TestCase):
 
             # Metadata & stats
             store.set_metadata("melcloud_devices", [{"device_id": 1, "name": "Ecodan"}])
-            self.assertEqual(store.get_metadata("melcloud_devices")[0]["name"], "Ecodan")
+            meta = store.get_metadata("melcloud_devices")
+            assert isinstance(meta, list)
+            self.assertEqual(meta[0]["name"], "Ecodan")
 
             stats = store.get_stats()
             self.assertEqual(stats["octopus_intervals_cached"], 48)

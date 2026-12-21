@@ -2,12 +2,13 @@
 
 The dashboard reads credentials from a `.env` file (or standard environment variables), and you can configure them either directly in the **GUI (`⚙️ Settings`)** or by editing `.env` manually.
 
-## Configuring via GUI (`⚙️ Settings`)
+## Configuring via GUI (`⚙️ Settings`) & Local AES-256-GCM Encryption
 
-1. Launch the dashboard (`energy-dashboard`, `streamlit run app.py`, or via the Ubuntu Applications menu).
+1. Launch the dashboard (`energy-dashboard` or `streamlit run app.py`).
 2. Select **⚙️ Settings** in the left sidebar.
-3. Fill in your Octopus Energy and MELCloud credentials and click **Save Settings**.
-   - Credentials are written atomically to your user `.env` file (default `~/.config/energy-consumption/.env`, or your active writable `.env`) with owner-only permissions (`0600`).
+3. Fill in your Octopus Energy and MELCloud credentials, choose your encryption key management mode, and click **🔒 Encrypt & Save Settings**:
+   - **Automatic AES-256-GCM (Default)**: Encrypts every sensitive credential (`OCTOPUS_API_KEY`, `OCTOPUS_MPAN`, `OCTOPUS_SERIAL`, `OCTOPUS_ACCOUNT_NUMBER`, `MELCLOUD_EMAIL`, `MELCLOUD_PASSWORD`) as `enc:v1:...` ciphertexts (96-bit random nonce + field-bound AAD) using a 256-bit master key stored in your OS Keyring (Linux Secret Service / GNOME Keyring, macOS Keychain, Windows Credential Manager) with a `0600` `.master.key` fallback on headless systems.
+   - **Master Passphrase AES-256-GCM + Scrypt (Zero Key on Disk)**: Derives the 256-bit key on-the-fly via memory-hard **Scrypt** (`N=32768, r=8, p=1`) + random 128-bit salt. Zero key material is stored on disk; the dashboard asks for your passphrase once per browser session and keeps it in memory only.
    - Existing secret fields (`OCTOPUS_API_KEY`, `MELCLOUD_PASSWORD`) are never echoed back into the UI; leave them blank to keep saved values when editing other fields.
    - Use **Test Connections** to verify Octopus Energy and MELCloud credentials on demand.
 

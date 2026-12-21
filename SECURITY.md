@@ -1,11 +1,13 @@
 # Security Policy
 
-## Credential Hygiene
+## Credential Encryption & Hygiene
 
-This application accesses personal utility and HVAC accounts using credentials stored locally in `.env`:
+This application accesses personal utility and HVAC accounts (`OCTOPUS_API_KEY`, `OCTOPUS_MPAN`, `OCTOPUS_SERIAL`, `OCTOPUS_ACCOUNT_NUMBER`, `MELCLOUD_EMAIL`, `MELCLOUD_PASSWORD`).
 
-- `OCTOPUS_API_KEY`, `OCTOPUS_MPAN`, `OCTOPUS_SERIAL`
-- `MELCLOUD_EMAIL`, `MELCLOUD_PASSWORD`
+When saved through **⚙️ Settings** (or `save_env_settings(..., encrypt=True)`), all sensitive credentials are encrypted locally at rest using **AES-256-GCM** (authenticated encryption with random 96-bit nonces and field-bound associated data):
+
+- **Automatic mode (default)**: Uses a cryptographically random 256-bit master key stored in the native OS Keyring (GNOME Keyring / SecretService, macOS Keychain, Windows Credential Manager), falling back to an owner-only (`0600`) `.master.key` file on headless environments.
+- **Master Passphrase mode (strongest)**: Derives the 256-bit key via memory-hard **Scrypt** (`N=32768, r=8, p=1`) with a random 128-bit salt; no key material is stored on disk.
 
 Guidelines for users and contributors:
 

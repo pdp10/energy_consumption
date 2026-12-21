@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+.master.key
+*.key
 
 # Python virtual environments & caches
 .venv/
