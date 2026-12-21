@@ -958,48 +958,45 @@ def render_settings_page(app_settings: AppSettings) -> None:
             or ""
         )
 
-        st.divider()
-        st.markdown("#### 🔐 Local Credential Encryption (AES-256-GCM)")
-        keyring_label = _os_keyring_label()
-        auto_label = (
-            f"Automatic AES-256-GCM (256-bit key in {keyring_label})"
-            if keyring_ready
-            else "Automatic AES-256-GCM (256-bit key in local 0600 .master.key)"
+        st.caption(
+            f"🔒 Automatic **AES-256-GCM** encryption is always active "
+            f"(256-bit key managed via "
+            f"{_os_keyring_label() if keyring_ready else 'owner-only .master.key'})."
         )
-        passphrase_label = "Master Passphrase AES-256-GCM + Scrypt (zero key stored on disk)"
-        enc_choice = st.radio(
-            "Encryption key management",
-            options=[auto_label, passphrase_label],
-            index=1 if app_settings.encryption_mode == "passphrase" else 0,
-        )
-        p_col1, p_col2 = st.columns(2)
-        with p_col1:
-            new_passphrase = (
-                st.text_input(
-                    "Master Passphrase (only for Passphrase mode)",
-                    value="",
-                    type="password",
-                    placeholder=(
-                        "Leave blank to keep current session passphrase"
-                        if app_settings.encryption_mode == "passphrase"
-                        else "At least 10 characters recommended"
-                    ),
-                )
-                or ""
+
+        with st.expander("Optional: Protect with a Master Passphrase (Zero Key on Disk)"):
+            use_passphrase_mode = st.checkbox(
+                "Require a Master Passphrase on launch (AES-256-GCM + Scrypt)",
+                value=app_settings.encryption_mode == "passphrase",
             )
-        with p_col2:
-            confirm_passphrase = (
-                st.text_input(
-                    "Confirm Master Passphrase",
-                    value="",
-                    type="password",
-                    placeholder="Re-enter passphrase",
+            p_col1, p_col2 = st.columns(2)
+            with p_col1:
+                new_passphrase = (
+                    st.text_input(
+                        "Master Passphrase",
+                        value="",
+                        type="password",
+                        placeholder=(
+                            "Leave blank to keep current session passphrase"
+                            if app_settings.encryption_mode == "passphrase"
+                            else "At least 8 characters"
+                        ),
+                    )
+                    or ""
                 )
-                or ""
-            )
+            with p_col2:
+                confirm_passphrase = (
+                    st.text_input(
+                        "Confirm Master Passphrase",
+                        value="",
+                        type="password",
+                        placeholder="Re-enter passphrase",
+                    )
+                    or ""
+                )
 
         save_submitted = st.form_submit_button(
-            "🔒 Encrypt & Save Settings", type="primary", use_container_width=True
+            "💾 Save Settings", type="primary", use_container_width=True
         )
 
     if save_submitted:
@@ -1027,7 +1024,7 @@ def render_settings_page(app_settings: AppSettings) -> None:
                     return
 
         effective_passphrase: str | None = None
-        if enc_choice == passphrase_label:
+        if use_passphrase_mode:
             if new_passphrase:
                 if len(new_passphrase) < 8:
                     st.error("Master passphrase must be at least 8 characters long.")

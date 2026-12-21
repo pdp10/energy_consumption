@@ -97,8 +97,18 @@ class TestConfig(unittest.TestCase):
             with patch.dict(os.environ, {}, clear=True):
                 settings = load_settings(env_file=env_path)
                 self.assertTrue(settings.is_live_ready)
-                assert settings.octopus is not None
+                self.assertEqual(settings.encryption_mode, "auto")
+                assert settings.octopus is not None and settings.melcloud is not None
+                self.assertEqual(settings.octopus.api_key, "sk_live_file")
                 self.assertEqual(settings.octopus.mpan, "9999999999999")
+                self.assertEqual(settings.melcloud.password, "filepass")
+
+            # Plaintext .env was automatically encrypted in place on first load!
+            encrypted_text = env_path.read_text(encoding="utf-8")
+            self.assertIn("ENCRYPTION_MODE=auto", encrypted_text)
+            self.assertIn("enc:v1:", encrypted_text)
+            self.assertNotIn("sk_live_file", encrypted_text)
+            self.assertNotIn("filepass", encrypted_text)
 
     def test_discover_env_file_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

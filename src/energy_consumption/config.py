@@ -448,6 +448,46 @@ def clear_env_credentials(
     return target
 
 
+def auto_encrypt_env_file(
+    env_path: Path | str,
+    *,
+    update_process_env: bool = False,
+    key_file: Path | None = None,
+    keyring_module: Any | None = None,
+) -> bool:
+    """Automatically encrypt any plaintext credentials found in a writable .env file.
+
+    Returns True if plaintext credentials were migrated to AES-256-GCM ``enc:v1:``
+    ciphertexts in place, False if nothing needed migration.
+    """
+    target = Path(env_path).expanduser()
+    if not target.is_file() or not _is_writable_path(target):
+        return False
+
+    parsed = _parse_dotenv_fallback(target)
+    if parsed.get("ENCRYPTION_MODE", "").strip().lower() == "passphrase":
+        return False
+
+    plaintext_updates = {
+        key: val
+        for key in ENCRYPTED_ENV_KEYS
+        if (val := parsed.get(key, "").strip()) and not is_encrypted_value(val)
+    }
+    if not plaintext_updates:
+        return False
+
+    save_env_settings(
+        target,
+        plaintext_updates,
+        update_process_env=update_process_env,
+        encrypt=True,
+        passphrase=None,
+        key_file=key_file,
+        keyring_module=keyring_module,
+    )
+    return True
+
+
 def load_dotenv_file(env_file: Path | str | None = None, *, override: bool = False) -> bool:
     """Load environment variables from a .env file if it exists."""
     target = Path(env_file) if env_file is not None else Path.cwd() / ".env"
@@ -471,16 +511,26 @@ def load_settings(
     env_file: Path | str | None = None,
     environ: Mapping[str, str] | None = None,
     override_dotenv: bool = False,
+    auto_encrypt_plaintext: bool = True,
     passphrase: str | None = None,
     key_file: Path | None = None,
     keyring_module: Any | None = None,
 ) -> AppSettings:
-    """Load, decrypt (when encrypted), and validate application settings."""
+    """Load, automatically encrypt plaintext .env files, decrypt, and validate settings."""
     env_path = Path(env_file).expanduser() if env_file is not None else None
 
     if environ is None:
         if env_path is not None:
-            load_dotenv_file(env_path, override=override_dotenv)
+            if auto_encrypt_plaintext:
+                migrated = auto_encrypt_env_file(
+                    env_path,
+                    update_process_env=False,
+                    key_file=key_file,
+                    keyring_module=keyring_module,
+                )
+                load_dotenv_file(env_path, override=override_dotenv or migrated)
+            else:
+                load_dotenv_file(env_path, override=override_dotenv)
         env: Mapping[str, str] = os.environ
     else:
         env = environ

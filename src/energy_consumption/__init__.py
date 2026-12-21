@@ -14,6 +14,7 @@ from energy_consumption.cache_store import (
 from energy_consumption.config import (
     AppSettings,
     WeatherSettings,
+    auto_encrypt_env_file,
     clear_env_credentials,
     default_config_dir,
     default_writable_env_path,
@@ -76,6 +77,7 @@ __all__ = [
     "__version__",
     "aggregate_daily_consumption",
     "apply_tariff_costs",
+    "auto_encrypt_env_file",
     "clear_env_credentials",
     "combine_daily_consumption",
     "compute_missing_ranges",
