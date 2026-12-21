@@ -1,0 +1,114 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "energy-consumption"
+dynamic = ["version"]
+description = "Local on-demand Streamlit dashboard comparing Octopus Energy smart meter usage with MELCloud Air-to-Water heat pump consumption."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+  { name = "pdp10" },
+]
+keywords = [
+  "octopus-energy",
+  "melcloud",
+  "ecodan",
+  "heat-pump",
+  "streamlit",
+  "energy-monitoring",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Home Automation",
+  "Topic :: Scientific/Engineering :: Visualization",
+  "Typing :: Typed",
+]
+dependencies = [
+  "aiohttp>=3.10.0",
+  "pandas>=2.2.0",
+  "plotly>=5.24.0",
+  "pymelcloud>=2.6.0",
+  "python-dotenv>=1.0.1",
+  "requests>=2.32.0",
+  "streamlit>=1.38.0",
+  "tzdata>=2024.1",
+]
+
+[project.urls]
+Homepage = "https://github.com/pdp10/energy_consumption"
+Repository = "https://github.com/pdp10/energy_consumption"
+Documentation = "https://github.com/pdp10/energy_consumption/tree/main/docs"
+Issues = "https://github.com/pdp10/energy_consumption/issues"
+Changelog = "https://github.com/pdp10/energy_consumption/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+dev = [
+  "build>=1.2.1",
+  "mypy>=1.11.0",
+  "pytest>=8.3.0",
+  "pytest-cov>=5.0.0",
+  "ruff>=0.6.0",
+  "twine>=5.1.0",
+  "types-requests>=2.32.0",
+]
+
+[project.scripts]
+energy-dashboard = "energy_consumption.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "energy_consumption._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+energy_consumption = ["py.typed"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "W"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = false
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+ignore_missing_imports = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+  "unit: fast isolated unit tests",
+  "integration: end-to-end integration tests with local test doubles",
+  "live: optional live API smoke tests requiring .env credentials and RUN_LIVE_INTEGRATION_TESTS=1",
+]
+
+[tool.coverage.run]
+source = ["energy_consumption"]
+omit = ["src/energy_consumption/dashboard.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+fail_under = 80
