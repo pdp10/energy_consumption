@@ -97,7 +97,7 @@ Architecture: all
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: pdp10 <https://github.com/pdp10/energy_consumption>
 Homepage: https://github.com/pdp10/energy_consumption
-Depends: python3 (>= 3.10), python3-venv, python3-pip, xdg-utils
+Depends: python3 (>= 3.12), python3-venv, python3-pip, xdg-utils
 Description: Local Octopus Energy & MELCloud Heat Pump Streamlit dashboard
  On-demand local Streamlit web dashboard that correlates whole-house
  half-hourly and daily electricity usage from the Octopus Energy REST API

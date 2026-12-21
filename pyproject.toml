@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Local on-demand Streamlit dashboard comparing Octopus Energy smart meter usage with MELCloud Air-to-Water heat pump consumption."
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 authors = [
   { name = "pdp10" },
 ]
@@ -26,10 +26,9 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Home Automation",
   "Topic :: Scientific/Engineering :: Visualization",
   "Typing :: Typed",
@@ -77,7 +76,7 @@ where = ["src"]
 energy_consumption = ["py.typed"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 line-length = 100
 src = ["src", "tests"]
 
@@ -86,7 +85,7 @@ select = ["E", "F", "I", "B", "UP", "W"]
 ignore = ["E501"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.12"
 strict = false
 warn_return_any = true
 warn_unused_configs = true

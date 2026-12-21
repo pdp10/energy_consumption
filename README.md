@@ -1,7 +1,7 @@
 # Home Energy & Heat Pump Dashboard (`energy-consumption`)
 
 [![CI](https://github.com/pdp10/energy_consumption/actions/workflows/ci.yml/badge.svg)](https://github.com/pdp10/energy_consumption/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue?logo=python&logoColor=white)](pyproject.toml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue?logo=python&logoColor=white)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Code style: Ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](pyproject.toml)
 [![Version](https://img.shields.io/badge/version-0.2.0-brightgreen)](CHANGELOG.md)
@@ -26,7 +26,7 @@ A local, on-demand Python Streamlit dashboard that correlates whole-house electr
 
 ## Prerequisites
 
-- Python **3.10+** with `venv` and `pip`
+- Python **3.12+** (`3.12`, `3.13`, `3.14`) with `venv` and `pip`
   - On Ubuntu / Debian, if `venv` or `pip` is not yet installed:
     ```bash
     sudo apt update && sudo apt install -y python3-venv python3-pip
@@ -36,7 +36,7 @@ A local, on-demand Python Streamlit dashboard that correlates whole-house electr
 
 ## Install on Ubuntu LTS (`.deb` Package)
 
-A lightweight `.deb` package (`Architecture: all`, compatible with Ubuntu 22.04 / 24.04 / 26.04 LTS on `amd64` and `arm64`) is built automatically on every GitHub Release and can also be built locally with `bash packaging/deb/build_deb.sh`.
+A lightweight `.deb` package (`Architecture: all`, compatible with Ubuntu 24.04 / 26.04 LTS on `amd64` and `arm64`) is built automatically on every GitHub Release and can also be built locally with `bash packaging/deb/build_deb.sh`.
 
 1. **Install the `.deb` package** (requires internet access during install to populate `/opt/energy-consumption/venv`):
    ```bash
