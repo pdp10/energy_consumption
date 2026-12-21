@@ -17,9 +17,19 @@ When starting the dashboard, it automatically loads the first existing `.env` fi
 
 1. `ENERGY_CONSUMPTION_ENV_FILE` environment variable (if set)
 2. `./.env` (current working directory — ideal when running from a source checkout)
-3. `$XDG_CONFIG_HOME/energy-consumption/.env` (defaults to `~/.config/energy-consumption/.env` — recommended for `.deb` / desktop launcher installs)
-4. `/etc/energy-consumption/.env` (optional system-wide location)
+3. Platform user config directory:
+   - **Linux**: `$XDG_CONFIG_HOME/energy-consumption/.env` (default `~/.config/energy-consumption/.env`)
+   - **macOS**: `~/Library/Application Support/energy-consumption/.env`
+   - **Windows**: `%APPDATA%\energy-consumption\.env`
+4. `~/.config/energy-consumption/.env` (CLI-friendly fallback on macOS/Windows)
 5. Repository root `.env` (fallback for editable/source installs)
+
+### Local SQLite Cache Location
+
+Completed historical days are cached locally to minimize MELCloud and Octopus API calls:
+- **Linux**: `~/.local/share/energy-consumption/cache.db` (override via `XDG_DATA_HOME` or `ENERGY_CONSUMPTION_CACHE_DB`)
+- **macOS**: `~/Library/Application Support/energy-consumption/cache.db`
+- **Windows**: `%LOCALAPPDATA%\energy-consumption\cache.db`
 
 ## Environment Variables
 

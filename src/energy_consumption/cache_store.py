@@ -6,7 +6,9 @@ import json
 import os
 import sqlite3
 import stat
-from datetime import date, datetime, timedelta, timezone
+import sys
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,15 +16,26 @@ from typing import Any
 def default_cache_db_path(
     *,
     home: Path | None = None,
-    environ: dict[str, str] | None = None,
+    environ: Mapping[str, str] | None = None,
+    platform_name: str | None = None,
 ) -> Path:
-    """Return the XDG-compliant local SQLite cache path."""
+    """Return the platform-native local SQLite cache path (Linux/macOS/Windows)."""
     env = os.environ if environ is None else environ
+    plat = platform_name if platform_name is not None else sys.platform
     explicit = env.get("ENERGY_CONSUMPTION_CACHE_DB", "").strip()
     if explicit:
         return Path(explicit).expanduser()
 
     home_dir = home if home is not None else Path.home()
+
+    if plat.startswith("win"):
+        local_app = env.get("LOCALAPPDATA", "").strip()
+        base = Path(local_app) if local_app else home_dir / "AppData" / "Local"
+        return base / "energy-consumption" / "cache.db"
+
+    if plat == "darwin":
+        return home_dir / "Library" / "Application Support" / "energy-consumption" / "cache.db"
+
     xdg_data = env.get("XDG_DATA_HOME", "").strip()
     base = Path(xdg_data).expanduser() if xdg_data else home_dir / ".local" / "share"
     return base / "energy-consumption" / "cache.db"
@@ -85,10 +98,11 @@ class EnergyCacheStore:
 
     def _init_db(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(self.db_path.parent, stat.S_IRWXU)
-        except OSError:
-            pass
+        if os.name == "posix":
+            try:
+                os.chmod(self.db_path.parent, stat.S_IRWXU)
+            except OSError:
+                pass
 
         with self._connect() as conn:
             conn.executescript(
@@ -141,14 +155,15 @@ class EnergyCacheStore:
                 """
             )
 
-        try:
-            os.chmod(self.db_path, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
+        if os.name == "posix":
+            try:
+                os.chmod(self.db_path, stat.S_IRUSR | stat.S_IWUSR)
+            except OSError:
+                pass
 
     @staticmethod
     def _now_iso() -> str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     @staticmethod
     def _meter_key(mpan: str, serial: str) -> str:

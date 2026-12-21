@@ -7,10 +7,8 @@ import calendar
 from collections import defaultdict
 from collections.abc import Coroutine
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, TypeVar
-
-T = TypeVar("T")
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 MELCLOUD_BASE_URL = "https://app.melcloud.com/Mitsubishi.Wifi.Client"
 # MELCloud switches EnergyCost/Report from daily to monthly buckets past ~31 days.
@@ -557,14 +555,14 @@ async def _fetch_atw_energy_async(
             ],
             "daily": daily_records,
             "report_requests_made": request_count,
-            "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
+            "fetched_at_utc": datetime.now(UTC).isoformat(),
         }
     finally:
         if owns_session and session is not None:
             await session.close()
 
 
-def _run_async(coro: Coroutine[Any, Any, T]) -> T:
+def _run_async[T](coro: Coroutine[Any, Any, T]) -> T:
     """Execute an async coroutine safely from synchronous Streamlit code."""
     try:
         asyncio.get_running_loop()

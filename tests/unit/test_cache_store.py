@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import stat
 import tempfile
 import unittest
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 from energy_consumption.cache_store import (
@@ -16,12 +17,37 @@ from energy_consumption.cache_store import (
 
 
 class TestCacheStore(unittest.TestCase):
-    def test_default_cache_db_path_respects_xdg_and_explicit(self) -> None:
+    def test_default_cache_db_path_respects_platforms_and_explicit(self) -> None:
         p = default_cache_db_path(
             home=Path("/tmp/u"),
             environ={"XDG_DATA_HOME": "/tmp/xdg_data"},
+            platform_name="linux",
         )
-        self.assertEqual(p, Path("/tmp/xdg_data/energy-consumption/cache.db"))
+        self.assertEqual(p, Path("/tmp/xdg_data") / "energy-consumption" / "cache.db")
+
+        p_mac = default_cache_db_path(
+            home=Path("/Users/u"),
+            environ={},
+            platform_name="darwin",
+        )
+        self.assertEqual(
+            p_mac,
+            Path("/Users/u")
+            / "Library"
+            / "Application Support"
+            / "energy-consumption"
+            / "cache.db",
+        )
+
+        p_win = default_cache_db_path(
+            home=Path("/Users/u"),
+            environ={"LOCALAPPDATA": "/Users/u/AppData/Local"},
+            platform_name="win32",
+        )
+        self.assertEqual(
+            p_win,
+            Path("/Users/u/AppData/Local") / "energy-consumption" / "cache.db",
+        )
 
         p2 = default_cache_db_path(environ={"ENERGY_CONSUMPTION_CACHE_DB": "/tmp/custom.db"})
         self.assertEqual(p2, Path("/tmp/custom.db"))
@@ -58,11 +84,12 @@ class TestCacheStore(unittest.TestCase):
             db_path = Path(tmp) / "cache.db"
             store = EnergyCacheStore(db_path)
 
-            # Owner-only permissions on db file
-            self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
+            # Owner-only permissions on db file (POSIX)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
 
             # Octopus half-hourly
-            start_dt = datetime.combine(date(2026, 1, 1), time(0, 0), tzinfo=timezone.utc)
+            start_dt = datetime.combine(date(2026, 1, 1), time(0, 0), tzinfo=UTC)
             oct_rows = [
                 {
                     "interval_start": start_dt + timedelta(minutes=30 * i),

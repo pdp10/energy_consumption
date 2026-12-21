@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -256,17 +256,17 @@ class TestOctopusClient(unittest.TestCase):
         sc = fetch_standing_charge("COSY-22-12-08", "E-1R-COSY-22-12-08-C", session=mock_session)
         self.assertAlmostEqual(sc or 0.0, 60.0)
 
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         hh_sample = [
             {
                 "date": date(2026, 6, 1),
-                "interval_start_utc": datetime(2026, 6, 1, 0, 30, tzinfo=timezone.utc),
+                "interval_start_utc": datetime(2026, 6, 1, 0, 30, tzinfo=UTC),
                 "consumption_kwh": 2.0,  # @ 10p = £0.20
             },
             {
                 "date": date(2026, 6, 1),
-                "interval_start_utc": datetime(2026, 6, 1, 1, 30, tzinfo=timezone.utc),
+                "interval_start_utc": datetime(2026, 6, 1, 1, 30, tzinfo=UTC),
                 "consumption_kwh": 2.0,  # @ 30p = £0.60
             },
         ]

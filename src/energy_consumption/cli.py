@@ -24,25 +24,55 @@ def default_pid_file(
     *,
     home: Path | None = None,
     environ: Mapping[str, str] | None = None,
+    platform_name: str | None = None,
 ) -> Path:
-    """Return the runtime PID file path for managing background desktop launches."""
+    """Return the platform-native runtime PID file path (Linux/macOS/Windows)."""
     env = os.environ if environ is None else environ
+    plat = platform_name if platform_name is not None else sys.platform
     explicit = env.get("ENERGY_CONSUMPTION_PID_FILE", "").strip()
     if explicit:
         return Path(explicit).expanduser()
+
+    home_dir = home if home is not None else Path.home()
+
+    if plat.startswith("win"):
+        local_app = env.get("LOCALAPPDATA", "").strip()
+        base = Path(local_app) if local_app else home_dir / "AppData" / "Local"
+        return base / "energy-consumption" / "dashboard.pid"
+
+    if plat == "darwin":
+        return home_dir / "Library" / "Caches" / "energy-consumption" / "dashboard.pid"
 
     xdg_runtime = env.get("XDG_RUNTIME_DIR", "").strip()
     if xdg_runtime:
         return Path(xdg_runtime) / "energy-consumption" / "dashboard.pid"
 
-    home_dir = home if home is not None else Path.home()
     return home_dir / ".cache" / "energy-consumption" / "dashboard.pid"
 
 
 def _is_pid_running(pid: int) -> bool:
-    """Return True if a process with the given PID exists."""
+    """Return True if a process with the given PID exists (POSIX & Windows)."""
     if pid <= 0:
         return False
+    if os.name == "nt":
+        import ctypes
+
+        process_query_limited_info = 0x1000
+        still_active = 259
+        kernel32 = getattr(ctypes, "windll", None)
+        if kernel32 is None:
+            return False
+        handle = kernel32.kernel32.OpenProcess(process_query_limited_info, False, pid)
+        if not handle:
+            return False
+        try:
+            exit_code = ctypes.c_ulong()
+            if kernel32.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return bool(exit_code.value == still_active)
+            return False
+        finally:
+            kernel32.kernel32.CloseHandle(handle)
+
     try:
         os.kill(pid, 0)
         return True
@@ -76,7 +106,7 @@ def write_pid_file(pid: int, pid_file: Path | None = None) -> Path:
 
 
 def stop_running_dashboard(pid_file: Path | None = None) -> bool:
-    """Send SIGTERM to a running dashboard recorded in pid_file.
+    """Terminate a running dashboard recorded in pid_file (Linux/macOS/Windows).
 
     Returns True if a running process was signaled, False if none was running.
     """
@@ -84,11 +114,20 @@ def stop_running_dashboard(pid_file: Path | None = None) -> bool:
     pid = read_running_pid(target)
     if pid is None:
         return False
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        target.unlink(missing_ok=True)
-        return False
+
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            capture_output=True,
+            check=False,
+        )
+    else:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            target.unlink(missing_ok=True)
+            return False
+
     target.unlink(missing_ok=True)
     return True
 

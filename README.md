@@ -2,11 +2,14 @@
 
 [![CI](https://github.com/pdp10/energy_consumption/actions/workflows/ci.yml/badge.svg)](https://github.com/pdp10/energy_consumption/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue?logo=python&logoColor=white)](pyproject.toml)
+[![OS](https://img.shields.io/badge/OS-Linux%20%7C%20macOS%20%7C%20Windows-informational)](.github/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Code style: Ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](pyproject.toml)
 [![Version](https://img.shields.io/badge/version-0.2.0-brightgreen)](CHANGELOG.md)
 
-A local, on-demand Python Streamlit dashboard that correlates whole-house electricity usage from the **Octopus Energy REST API** with Air-to-Water (ATW / Ecodan) heat pump consumption from **Mitsubishi Electric MELCloud** (via `pymelcloud`).
+A local, on-demand Python Streamlit web dashboard (runs in Chrome or any browser at `http://localhost:8501`) that correlates whole-house electricity usage from the **Octopus Energy REST API** with Air-to-Water (ATW / Ecodan) heat pump consumption from **Mitsubishi Electric MELCloud** (via `pymelcloud`).
+
+Works cross-platform on **Linux (Ubuntu LTS), macOS, and Windows** with Python **3.12, 3.13, and 3.14**.
 
 ---
 
@@ -16,90 +19,80 @@ A local, on-demand Python Streamlit dashboard that correlates whole-house electr
 - **Octopus Tariff Cost Analysis**: Automatically fetches half-hourly Octopus unit rates (e.g., Cosy, Agile, Intelligent, Flexible) and standing charges—or uses an optional flat rate—to compute daily £ cost and effective p/kWh.
 - **Outdoor Temperature Overlay**: Optional free **Open-Meteo** weather overlay (°C) on the daily comparison chart plus a **COP vs. Outdoor Temperature** efficiency scatter plot.
 - **MELCloud Rate-Limit Safe & Persistent Local SQLite Cache**:
-  - Persists completed past days in `~/.local/share/energy-consumption/cache.db` (mode `0600`) so reopening days later fetches only missing/recent delta days.
+  - Persists completed past days locally in a platform-native SQLite cache so reopening days later fetches only missing/recent delta days.
   - Adjusting date filters inside cached history makes **zero** network calls.
   - Ranges `> 28` days are chunked automatically with polite delays, plus a 60-second cooldown guard on manual refreshes.
-- **Ubuntu Desktop Ready**: Lightweight `.deb` installer, Ubuntu Applications menu launcher + SVG icon, GUI **⚙️ Settings** page (with optional GNOME Keyring secret storage & connection tester), and 1-click **⏻ Stop Dashboard** (`energy-dashboard --stop` / `--status`).
+- **GUI Settings & OS Keyring**: Configure credentials, tariff options, and weather coordinates right inside **⚙️ Settings** in the browser (saved to your local `.env`, with optional native OS Keyring support: GNOME Keyring on Linux, macOS Keychain, or Windows Credential Manager).
 - **Demo Mode**: Explore the full UI (including COP, Octopus Cosy pricing, and outdoor weather) before connecting accounts.
 
 ---
 
 ## Prerequisites
 
-- Python **3.12+** (`3.12`, `3.13`, `3.14`) with `venv` and `pip`
-  - On Ubuntu / Debian, if `venv` or `pip` is not yet installed:
-    ```bash
-    sudo apt update && sudo apt install -y python3-venv python3-pip
-    ```
+- Python **3.12+** (`3.12`, `3.13`, or `3.14`)
+  - **Ubuntu / Debian**: `sudo apt update && sudo apt install -y python3-venv python3-pip`
+  - **macOS**: Install Python 3.12+ from [python.org](https://www.python.org/downloads/macos/) or `brew install python@3.13`
+  - **Windows**: Install Python 3.12+ from [python.org](https://www.python.org/downloads/windows/) (check *"Add python.exe to PATH"*)
 
 ---
 
-## Install on Ubuntu LTS (`.deb` Package)
+## Quick Start (Linux, macOS & Windows)
 
-A lightweight `.deb` package (`Architecture: all`, compatible with Ubuntu 24.04 / 26.04 LTS on `amd64` and `arm64`) is built automatically on every GitHub Release and can also be built locally with `bash packaging/deb/build_deb.sh`.
+### Option A: One-command install with `pipx` (Recommended)
 
-1. **Install the `.deb` package** (requires internet access during install to populate `/opt/energy-consumption/venv`):
-   ```bash
-   sudo apt update
-   sudo apt install ./energy-consumption_0.2.0-1_all.deb
-   ```
-
-2. **Launch and configure credentials in the GUI**
-   - Open **Home Energy & Heat Pump Dashboard** from the Ubuntu Applications menu (or run `energy-dashboard` in a terminal).
-   - Switch to **⚙️ Settings** in the sidebar, enter your Octopus Energy and MELCloud credentials, and click **Save Settings** (stored locally in `~/.config/energy-consumption/.env` with `0600` owner-only permissions).
-   - *(Optional)* You can also test your connections right inside **⚙️ Settings**, or configure `.env` manually from `/etc/energy-consumption/env.example`.
-
-To uninstall cleanly (including `/opt/energy-consumption/venv`):
 ```bash
-sudo apt purge energy-consumption
+pipx install git+https://github.com/pdp10/energy_consumption.git
+energy-dashboard
 ```
 
----
+### Option B: Local virtual environment from source
 
-## Quick Start (From Source)
-
-1. **Clone the repository and enter the directory**
+1. **Clone the repository**
    ```bash
    git clone git@github.com:pdp10/energy_consumption.git
    cd energy_consumption
    ```
 
 2. **Create and activate a virtual environment**
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   ```
+   - **Linux / macOS**:
+     ```bash
+     python3 -m venv .venv
+     source .venv/bin/activate
+     ```
+   - **Windows (PowerShell)**:
+     ```powershell
+     py -m venv .venv
+     .\.venv\Scripts\Activate.ps1
+     ```
 
 3. **Install the package**
    ```bash
-   pip install --upgrade pip
+   python -m pip install --upgrade pip
    pip install -e .
    ```
-   *(Alternatively, install via `pip install -r requirements.txt`.)*
+   *(Alternatively: `pip install -r requirements.txt`.)*
 
-4. **Configure credentials**
+4. **Launch in your browser**
    ```bash
-   cp .env.example .env
-   ```
-   Populate `.env` with your Octopus Energy and MELCloud credentials (see [docs/configuration.md](docs/configuration.md)).
-
-5. **Run the dashboard**
-   ```bash
-   # Using the installed CLI entry point:
    energy-dashboard
-
    # Or directly via Streamlit:
    streamlit run app.py
    ```
-   The dashboard opens locally at `http://localhost:8501`.
+   Your browser opens `http://localhost:8501`.
+
+5. **Configure credentials**
+   - Open **⚙️ Settings** in the left sidebar to enter and save your Octopus Energy and MELCloud credentials (plus optional tariff & weather settings), **or**
+   - Copy `.env.example` to `.env` in the repository directory and edit it manually (see [docs/configuration.md](docs/configuration.md)).
+
+> **Tip (Chrome App Mode):** In Google Chrome, open `http://localhost:8501` and choose **⋮ → Cast, save, and share → Install page as app** for a clean standalone app window on Linux, macOS, or Windows. Use the **⏻ Stop Dashboard** button in the sidebar (or `energy-dashboard --stop`) to shut down the local server cleanly.
 
 ---
 
 ## Documentation
 
-- [Configuration Guide](docs/configuration.md) — Obtaining Octopus Energy & MELCloud credentials, `.env` variables, and timezone alignment.
-- [Architecture & Rate-Limit Strategy](docs/architecture.md) — Module layout, API contracts, caching behavior, and edge-case handling.
-- [Development & Testing Guide](docs/development.md) — Local dev environment, running unit/integration/live tests, linting, type-checking, and releasing.
+- [Configuration Guide](docs/configuration.md) — GUI Settings, `.env` search paths on Linux/macOS/Windows, OS Keyring, Octopus Energy & MELCloud setup.
+- [Architecture & Rate-Limit Strategy](docs/architecture.md) — Module layout, API contracts, SQLite caching behavior, and edge-case handling.
+- [Development & Testing Guide](docs/development.md) — Local dev setup, running unit/integration/live tests, linting, type-checking, and releasing.
 - [Contributing Guidelines](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
 - [Security Policy](SECURITY.md)
@@ -114,9 +107,6 @@ pip install -e ".[dev]"
 
 # Run unit & integration tests with coverage
 pytest tests/unit tests/integration --cov=energy_consumption --cov-report=term-missing
-
-# Or run with Python's built-in unittest (zero extra test dependencies)
-PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 # Lint, format check, and static type check
 ruff check src tests

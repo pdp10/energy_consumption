@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -102,23 +103,54 @@ def _parse_dotenv_fallback(env_path: Path) -> dict[str, str]:
     return parsed
 
 
+def default_config_dir(
+    *,
+    home: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    platform_name: str | None = None,
+) -> Path:
+    """Return the platform-native user configuration directory.
+
+    - Windows: ``%APPDATA%\\energy-consumption``
+    - macOS:   ``~/Library/Application Support/energy-consumption``
+    - Linux:   ``$XDG_CONFIG_HOME/energy-consumption`` or ``~/.config/energy-consumption``
+    """
+    env = os.environ if environ is None else environ
+    plat = platform_name if platform_name is not None else sys.platform
+    home_dir = home if home is not None else Path.home()
+
+    if plat.startswith("win"):
+        appdata = env.get("APPDATA", "").strip()
+        base = Path(appdata) if appdata else home_dir / "AppData" / "Roaming"
+        return base / "energy-consumption"
+
+    if plat == "darwin":
+        return home_dir / "Library" / "Application Support" / "energy-consumption"
+
+    xdg_raw = env.get("XDG_CONFIG_HOME", "").strip()
+    xdg_config = Path(xdg_raw).expanduser() if xdg_raw else home_dir / ".config"
+    return xdg_config / "energy-consumption"
+
+
 def discover_env_file(
     *,
     cwd: Path | None = None,
     home: Path | None = None,
     repo_root: Path | None = None,
     environ: Mapping[str, str] | None = None,
+    platform_name: str | None = None,
 ) -> Path | None:
-    """Locate the first existing .env file using standard search precedence.
+    """Locate the first existing .env file using cross-platform search precedence.
 
     Search order:
     1. ``ENERGY_CONSUMPTION_ENV_FILE`` environment variable (if set and exists)
     2. ``./.env`` (current working directory)
-    3. ``$XDG_CONFIG_HOME/energy-consumption/.env`` or ``~/.config/energy-consumption/.env``
-    4. ``/etc/energy-consumption/.env``
+    3. Platform user config dir (Linux XDG, macOS Application Support, Windows APPDATA)
+    4. ``~/.config/energy-consumption/.env`` (CLI-friendly fallback on macOS/Windows)
     5. Repository/source root ``.env`` (if provided)
     """
     env = os.environ if environ is None else environ
+    plat = platform_name if platform_name is not None else sys.platform
     explicit = env.get("ENERGY_CONSUMPTION_ENV_FILE", "").strip()
     if explicit:
         explicit_path = Path(explicit).expanduser()
@@ -127,14 +159,15 @@ def discover_env_file(
 
     current_dir = cwd if cwd is not None else Path.cwd()
     home_dir = home if home is not None else Path.home()
-    xdg_raw = env.get("XDG_CONFIG_HOME", "").strip()
-    xdg_config = Path(xdg_raw).expanduser() if xdg_raw else home_dir / ".config"
+    platform_cfg_dir = default_config_dir(home=home_dir, environ=env, platform_name=plat)
 
     candidates: list[Path] = [
         current_dir / ".env",
-        xdg_config / "energy-consumption" / ".env",
-        Path("/etc/energy-consumption/.env"),
+        platform_cfg_dir / ".env",
     ]
+    xdg_fallback = home_dir / ".config" / "energy-consumption" / ".env"
+    if xdg_fallback != platform_cfg_dir / ".env":
+        candidates.append(xdg_fallback)
     if repo_root is not None:
         candidates.append(repo_root / ".env")
 
@@ -160,17 +193,20 @@ def default_writable_env_path(
     home: Path | None = None,
     repo_root: Path | None = None,
     environ: Mapping[str, str] | None = None,
+    platform_name: str | None = None,
 ) -> Path:
     """Choose the best user-writable .env destination for saving GUI settings."""
-    existing = discover_env_file(cwd=cwd, home=home, repo_root=repo_root, environ=environ)
+    existing = discover_env_file(
+        cwd=cwd,
+        home=home,
+        repo_root=repo_root,
+        environ=environ,
+        platform_name=platform_name,
+    )
     if existing is not None and _is_writable_path(existing):
         return existing
 
-    env = os.environ if environ is None else environ
-    home_dir = home if home is not None else Path.home()
-    xdg_raw = env.get("XDG_CONFIG_HOME", "").strip()
-    xdg_config = Path(xdg_raw).expanduser() if xdg_raw else home_dir / ".config"
-    return xdg_config / "energy-consumption" / ".env"
+    return default_config_dir(home=home, environ=environ, platform_name=platform_name) / ".env"
 
 
 def _format_env_value(value: str) -> str:
@@ -205,10 +241,11 @@ def save_env_settings(
     """
     target = Path(env_path).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(target.parent, stat.S_IRWXU)
-    except OSError:
-        pass
+    if os.name == "posix":
+        try:
+            os.chmod(target.parent, stat.S_IRWXU)
+        except OSError:
+            pass
 
     clean_updates = {k.strip(): v.strip() for k, v in updates.items() if k.strip()}
     keys_to_strip_from_file: set[str] = set()
@@ -254,11 +291,13 @@ def save_env_settings(
     fd, tmp_name = tempfile.mkstemp(prefix=".env.tmp.", dir=str(target.parent), text=True)
     tmp_path = Path(tmp_name)
     try:
-        os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
+        if os.name == "posix":
+            os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
         os.replace(tmp_path, target)
-        os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
+        if os.name == "posix":
+            os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
@@ -295,11 +334,13 @@ def clear_env_credentials(
         fd, tmp_name = tempfile.mkstemp(prefix=".env.tmp.", dir=str(target.parent), text=True)
         tmp_path = Path(tmp_name)
         try:
-            os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
+            if os.name == "posix":
+                os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(content)
             os.replace(tmp_path, target)
-            os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
+            if os.name == "posix":
+                os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
         except Exception:
             tmp_path.unlink(missing_ok=True)
             raise

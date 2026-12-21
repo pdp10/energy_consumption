@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -299,7 +299,7 @@ def generate_demo_data(
                 {
                     "interval_start": local_start,
                     "interval_end": local_end,
-                    "interval_start_utc": local_start.astimezone(timezone.utc),
+                    "interval_start_utc": local_start.astimezone(UTC),
                     "date": cursor,
                     "time_slot": local_start.strftime("%H:%M"),
                     "consumption_kwh": kwh,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -48,7 +48,7 @@ def _parse_iso_timestamp(value: str) -> datetime:
     normalized = value.replace("Z", "+00:00")
     dt = datetime.fromisoformat(normalized)
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
+        return dt.replace(tzinfo=UTC)
     return dt
 
 
@@ -60,8 +60,8 @@ def _local_day_bounds_utc(
     """Convert inclusive local [start_date, end_date] into UTC ISO-8601 bounds."""
     start_local = datetime.combine(start_date, time.min, tzinfo=tz)
     end_exclusive_local = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=tz)
-    period_from = start_local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    period_to = end_exclusive_local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    period_from = start_local.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    period_to = end_exclusive_local.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return period_from, period_to
 
 
@@ -201,7 +201,7 @@ def fetch_half_hourly_consumption(
             {
                 "interval_start": local_start,
                 "interval_end": local_end,
-                "interval_start_utc": start_dt.astimezone(timezone.utc),
+                "interval_start_utc": start_dt.astimezone(UTC),
                 "date": local_date,
                 "time_slot": local_start.strftime("%H:%M"),
                 "consumption_kwh": float(consumption),
@@ -336,9 +336,9 @@ def fetch_tariff_unit_rates(
         val = item.get("value_inc_vat")
         if vf_raw is None or val is None:
             continue
-        vf_dt = _parse_iso_timestamp(str(vf_raw)).astimezone(timezone.utc)
+        vf_dt = _parse_iso_timestamp(str(vf_raw)).astimezone(UTC)
         vt_raw = item.get("valid_to")
-        vt_dt = _parse_iso_timestamp(str(vt_raw)).astimezone(timezone.utc) if vt_raw else None
+        vt_dt = _parse_iso_timestamp(str(vt_raw)).astimezone(UTC) if vt_raw else None
         normalized.append(
             {
                 "valid_from_utc": vf_dt,

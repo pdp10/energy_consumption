@@ -13,6 +13,7 @@ from energy_consumption.config import (
     REQUIRED_ENV_VARS,
     _parse_dotenv_fallback,
     clear_env_credentials,
+    default_config_dir,
     default_writable_env_path,
     discover_env_file,
     load_dotenv_file,
@@ -114,14 +115,26 @@ class TestConfig(unittest.TestCase):
 
             # 1. Nothing exists -> None
             self.assertIsNone(
-                discover_env_file(cwd=cwd_dir, home=home_dir, repo_root=repo_dir, environ={})
+                discover_env_file(
+                    cwd=cwd_dir,
+                    home=home_dir,
+                    repo_root=repo_dir,
+                    environ={},
+                    platform_name="linux",
+                )
             )
 
             # 2. Repo root fallback
             repo_env = repo_dir / ".env"
             repo_env.write_text("OCTOPUS_API_KEY=repo\n", encoding="utf-8")
             self.assertEqual(
-                discover_env_file(cwd=cwd_dir, home=home_dir, repo_root=repo_dir, environ={}),
+                discover_env_file(
+                    cwd=cwd_dir,
+                    home=home_dir,
+                    repo_root=repo_dir,
+                    environ={},
+                    platform_name="linux",
+                ),
                 repo_env,
             )
 
@@ -134,6 +147,7 @@ class TestConfig(unittest.TestCase):
                     home=home_dir,
                     repo_root=repo_dir,
                     environ={"XDG_CONFIG_HOME": str(xdg_dir)},
+                    platform_name="linux",
                 ),
                 xdg_env,
             )
@@ -147,6 +161,7 @@ class TestConfig(unittest.TestCase):
                     home=home_dir,
                     repo_root=repo_dir,
                     environ={"XDG_CONFIG_HOME": str(xdg_dir)},
+                    platform_name="linux",
                 ),
                 cwd_env,
             )
@@ -162,9 +177,29 @@ class TestConfig(unittest.TestCase):
                         "XDG_CONFIG_HOME": str(xdg_dir),
                         "ENERGY_CONSUMPTION_ENV_FILE": str(explicit_file),
                     },
+                    platform_name="linux",
                 ),
                 explicit_file,
             )
+
+    def test_cross_platform_config_dirs(self) -> None:
+        home = Path("/Users/tester")
+        self.assertEqual(
+            default_config_dir(home=home, environ={}, platform_name="darwin"),
+            home / "Library" / "Application Support" / "energy-consumption",
+        )
+        self.assertEqual(
+            default_config_dir(
+                home=home,
+                environ={"APPDATA": "/Users/tester/AppData/Roaming"},
+                platform_name="win32",
+            ),
+            Path("/Users/tester/AppData/Roaming") / "energy-consumption",
+        )
+        self.assertEqual(
+            default_config_dir(home=home, environ={}, platform_name="linux"),
+            home / ".config" / "energy-consumption",
+        )
 
     def test_default_writable_env_path_and_save_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -175,12 +210,13 @@ class TestConfig(unittest.TestCase):
             cwd_dir.mkdir()
             home_dir.mkdir()
 
-            # When nothing exists yet, defaults to $XDG_CONFIG_HOME/energy-consumption/.env
+            # When nothing exists yet, defaults to $XDG_CONFIG_HOME/energy-consumption/.env on Linux
             target = default_writable_env_path(
                 cwd=cwd_dir,
                 home=home_dir,
                 repo_root=None,
                 environ={"XDG_CONFIG_HOME": str(xdg_dir)},
+                platform_name="linux",
             )
             self.assertEqual(target, xdg_dir / "energy-consumption" / ".env")
 
@@ -202,8 +238,9 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(saved, target)
 
             # Verify owner-only permissions (0600) on POSIX.
-            mode = stat.S_IMODE(target.stat().st_mode)
-            self.assertEqual(mode, 0o600)
+            if os.name == "posix":
+                mode = stat.S_IMODE(target.stat().st_mode)
+                self.assertEqual(mode, 0o600)
 
             raw_text = target.read_text(encoding="utf-8")
             self.assertIn("# My custom note", raw_text)

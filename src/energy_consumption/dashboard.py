@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 import signal
+import sys
 import threading
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -80,12 +81,23 @@ def _get_cache_store() -> EnergyCacheStore:
     return EnergyCacheStore()
 
 
+def _os_keyring_label() -> str:
+    """Return a human-friendly name for the current platform's OS keyring."""
+    if sys.platform == "darwin":
+        return "macOS Keychain"
+    if sys.platform.startswith("win"):
+        return "Windows Credential Manager"
+    return "Linux Secret Service / GNOME Keyring"
+
+
 def _schedule_server_shutdown(delay_seconds: float = 0.6) -> None:
     """Terminate the current Streamlit server process cleanly after a short delay."""
 
     def _shutdown() -> None:
         time.sleep(delay_seconds)
         default_pid_file().unlink(missing_ok=True)
+        if os.name == "nt":
+            os._exit(0)
         os.kill(os.getpid(), signal.SIGTERM)
 
     threading.Thread(target=_shutdown, daemon=True).start()
@@ -182,7 +194,7 @@ def cached_fetch_octopus(
         "tariff_label": tariff_label,
         "standing_charge_p": standing_charge_p,
         "api_calls_made": api_calls,
-        "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
+        "fetched_at_utc": datetime.now(UTC).isoformat(),
     }
 
 
@@ -232,7 +244,7 @@ def cached_fetch_melcloud(
         "devices": devices_meta,
         "daily": daily,
         "report_requests_made": report_requests,
-        "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
+        "fetched_at_utc": datetime.now(UTC).isoformat(),
     }
 
 
@@ -834,16 +846,17 @@ def render_settings_page(app_settings: AppSettings) -> None:
             help="IANA timezone used to group half-hourly Octopus readings into days.",
         )
 
+        keyring_label = _os_keyring_label()
         use_keyring_input = st.checkbox(
-            "🔐 Store secrets in OS Keyring (Ubuntu GNOME Keyring)",
+            f"🔐 Store secrets in OS Keyring ({keyring_label})",
             value=app_settings.use_system_keyring if keyring_ready else False,
             disabled=not keyring_ready,
             help=(
-                "Stores OCTOPUS_API_KEY and MELCLOUD_PASSWORD in GNOME Keyring "
+                f"Stores OCTOPUS_API_KEY and MELCLOUD_PASSWORD in {keyring_label} "
                 "instead of plaintext in .env."
                 if keyring_ready
                 else "No system keyring backend detected in this environment; "
-                "secrets will be saved in .env with 0600 permissions."
+                "secrets will be saved in .env (mode 0600 on Linux/macOS)."
             ),
         )
 
@@ -1203,7 +1216,7 @@ def main(settings: AppSettings | None = None) -> None:
             {"device_id": 100001, "building_id": 1, "name": "Demo Ecodan ATW Heat Pump"}
         ]
         tariff_label = "Demo Octopus Cosy (Time-of-Use)"
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         octopus_fetched_at = now_iso
         melcloud_fetched_at = now_iso
     else:
@@ -1573,7 +1586,7 @@ def main(settings: AppSettings | None = None) -> None:
             )
             st.markdown("**Secret Storage**")
             st.write(
-                "OS Keyring (GNOME Keyring)"
+                f"OS Keyring ({_os_keyring_label()})"
                 if app_settings.use_system_keyring
                 else f"Local .env (`{_default_env_path() or 'not configured'}`)"
             )
