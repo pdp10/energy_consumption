@@ -6,9 +6,11 @@ import unittest
 from datetime import date
 
 from energy_consumption.analytics import (
+    classify_half_hourly_bands,
     combine_daily_consumption,
     generate_demo_data,
     summarize_consumption,
+    summarize_daily_tariff_bands,
 )
 
 
@@ -104,6 +106,57 @@ class TestAnalytics(unittest.TestCase):
         self.assertGreater(summary["scop"] or 0.0, 2.0)
         self.assertIsNotNone(summary["total_cost_gbp"])
         self.assertIsNotNone(summary["avg_temp_c"])
+
+    def test_tariff_band_classification_and_daily_cost_totals(self) -> None:
+        # 3-tier Cosy-style tariff: Dip (12p), Standard (25p), Peak (40p)
+        hh_cosy = [
+            {
+                "date": date(2026, 12, 14),
+                "consumption_kwh": 4.0,
+                "unit_rate_p": 12.0,
+                "cost_gbp": 0.48,
+            },
+            {
+                "date": date(2026, 12, 14),
+                "consumption_kwh": 6.0,
+                "unit_rate_p": 25.0,
+                "cost_gbp": 1.50,
+            },
+            {
+                "date": date(2026, 12, 19),
+                "consumption_kwh": 5.0,
+                "unit_rate_p": 40.0,
+                "cost_gbp": 2.00,
+            },
+        ]
+        banded = classify_half_hourly_bands(hh_cosy)
+        self.assertEqual([r["tariff_band"] for r in banded], ["Off-Peak", "Standard", "Peak"])
+
+        daily = summarize_daily_tariff_bands(hh_cosy, standing_charge_p=60.0)
+        self.assertEqual(len(daily), 2)
+        # Dec 14: 0.48 off-peak + 1.50 standard = 1.98 usage + 0.60 standing = £2.58
+        self.assertAlmostEqual(daily[0]["off_peak_cost_gbp"], 0.48)
+        self.assertAlmostEqual(daily[0]["standard_cost_gbp"], 1.50)
+        self.assertAlmostEqual(daily[0]["peak_cost_gbp"], 0.0)
+        self.assertAlmostEqual(daily[0]["usage_cost_gbp"], 1.98)
+        self.assertAlmostEqual(daily[0]["total_cost_gbp"], 2.58)
+        # Dec 19: 2.00 peak + 0.60 standing = £2.60 (40.0 p/kWh avg)
+        self.assertAlmostEqual(daily[1]["peak_cost_gbp"], 2.00)
+        self.assertAlmostEqual(daily[1]["total_cost_gbp"], 2.60)
+        self.assertAlmostEqual(daily[1]["avg_unit_rate_p"], 40.0)
+
+        # Flat single-rate tariff -> all slots classified as Standard
+        flat = classify_half_hourly_bands(
+            [
+                {
+                    "date": date(2026, 12, 1),
+                    "consumption_kwh": 2.0,
+                    "unit_rate_p": 24.5,
+                    "cost_gbp": 0.49,
+                }
+            ]
+        )
+        self.assertEqual(flat[0]["tariff_band"], "Standard")
 
 
 if __name__ == "__main__":

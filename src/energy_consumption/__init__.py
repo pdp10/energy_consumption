@@ -2,9 +2,11 @@
 
 from energy_consumption._version import __version__
 from energy_consumption.analytics import (
+    classify_half_hourly_bands,
     combine_daily_consumption,
     generate_demo_data,
     summarize_consumption,
+    summarize_daily_tariff_bands,
 )
 from energy_consumption.cache_store import (
     EnergyCacheStore,
@@ -78,6 +80,7 @@ __all__ = [
     "aggregate_daily_consumption",
     "apply_tariff_costs",
     "auto_encrypt_env_file",
+    "classify_half_hourly_bands",
     "clear_env_credentials",
     "combine_daily_consumption",
     "compute_missing_ranges",
@@ -104,4 +107,5 @@ __all__ = [
     "save_env_settings",
     "set_secret",
     "summarize_consumption",
+    "summarize_daily_tariff_bands",
 ]

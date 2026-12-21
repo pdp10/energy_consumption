@@ -19,9 +19,11 @@ from plotly.subplots import make_subplots
 
 from energy_consumption._version import __version__
 from energy_consumption.analytics import (
+    classify_half_hourly_bands,
     combine_daily_consumption,
     generate_demo_data,
     summarize_consumption,
+    summarize_daily_tariff_bands,
 )
 from energy_consumption.cache_store import (
     EnergyCacheStore,
@@ -618,20 +620,144 @@ def build_hp_share_chart(df: pd.DataFrame) -> go.Figure:
     return fig
 
 
-def build_half_hourly_chart(hh_df: pd.DataFrame) -> go.Figure:
-    """Build a half-hourly Octopus electricity consumption chart (with optional rate line)."""
-    has_rates = "unit_rate_p" in hh_df.columns and hh_df["unit_rate_p"].notna().any()
-    fig = make_subplots(specs=[[{"secondary_y": has_rates}]])
+def build_daily_tariff_band_cost_chart(band_df: pd.DataFrame) -> go.Figure:
+    """Build a daily £ cost chart split by tariff tier with printed daily £ totals."""
+    fig = go.Figure()
+    dates = band_df["date"].astype(str)
+
+    if band_df["off_peak_cost_gbp"].notna().any() and band_df["off_peak_cost_gbp"].sum() > 0:
+        fig.add_trace(
+            go.Bar(
+                name="Off-Peak / Dip (£)",
+                x=dates,
+                y=band_df["off_peak_cost_gbp"],
+                marker_color="#2A9D8F",
+                hovertemplate="%{x}<br>Off-Peak: £%{y:.2f}<extra></extra>",
+            )
+        )
+    if band_df["standard_cost_gbp"].notna().any() and band_df["standard_cost_gbp"].sum() > 0:
+        fig.add_trace(
+            go.Bar(
+                name="Standard Rate (£)",
+                x=dates,
+                y=band_df["standard_cost_gbp"],
+                marker_color="#3D5A80",
+                hovertemplate="%{x}<br>Standard: £%{y:.2f}<extra></extra>",
+            )
+        )
+    if band_df["peak_cost_gbp"].notna().any() and band_df["peak_cost_gbp"].sum() > 0:
+        fig.add_trace(
+            go.Bar(
+                name="Peak Rate (£)",
+                x=dates,
+                y=band_df["peak_cost_gbp"],
+                marker_color="#E63946",
+                hovertemplate="%{x}<br>Peak: £%{y:.2f}<extra></extra>",
+            )
+        )
+    if band_df["standing_charge_gbp"].notna().any() and band_df["standing_charge_gbp"].sum() > 0:
+        fig.add_trace(
+            go.Bar(
+                name="Standing Charge (£)",
+                x=dates,
+                y=band_df["standing_charge_gbp"],
+                marker_color="#ADB5BD",
+                hovertemplate="%{x}<br>Standing Charge: £%{y:.2f}<extra></extra>",
+            )
+        )
+
+    # Invisible scatter trace prints exact daily £ totals cleanly above each stacked bar.
     fig.add_trace(
-        go.Bar(
-            name="Half-Hourly Usage (kWh)",
-            x=hh_df["interval_start"],
-            y=hh_df["consumption_kwh"],
-            marker_color="#2A9D8F",
-            hovertemplate="%{x|%Y-%m-%d %H:%M}<br>%{y:.3f} kWh<extra></extra>",
-        ),
-        secondary_y=False,
+        go.Scatter(
+            name="Daily Total (£)",
+            x=dates,
+            y=band_df["total_cost_gbp"],
+            mode="text",
+            text=[f"£{val:.2f}" if pd.notna(val) else "" for val in band_df["total_cost_gbp"]],
+            textposition="top center",
+            textfont=dict(size=11, color="#1D3557"),
+            showlegend=False,
+            hovertemplate="%{x}<br><b>Daily Total: £%{y:.2f}</b><extra></extra>",
+        )
     )
+
+    max_total = float(band_df["total_cost_gbp"].max() or 1.0)
+    fig.update_layout(
+        barmode="stack",
+        xaxis_title="Date",
+        yaxis_title="Exact Daily Cost (£)",
+        yaxis=dict(range=[0, max_total * 1.16]),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        hovermode="x unified",
+        margin=dict(l=20, r=20, t=40, b=20),
+        height=380,
+    )
+    return fig
+
+
+def build_half_hourly_chart(
+    hh_df: pd.DataFrame,
+    *,
+    metric: str = "kwh",
+) -> go.Figure:
+    """Build a half-hourly Octopus chart (Cost £ or Usage kWh) colored by tariff band."""
+    has_rates = "unit_rate_p" in hh_df.columns and hh_df["unit_rate_p"].notna().any()
+    has_cost = "cost_gbp" in hh_df.columns and hh_df["cost_gbp"].notna().any()
+    show_cost = metric == "cost" and has_cost
+
+    fig = make_subplots(specs=[[{"secondary_y": has_rates}]])
+
+    band_colors = {
+        "Off-Peak": "#2A9D8F",
+        "Standard": "#3D5A80",
+        "Peak": "#E63946",
+        "Unknown": "#2A9D8F",
+    }
+
+    if "tariff_band" in hh_df.columns and has_rates:
+        for band in ("Off-Peak", "Standard", "Peak"):
+            subset = hh_df[hh_df["tariff_band"] == band]
+            if subset.empty:
+                continue
+            y_vals = subset["cost_gbp"] if show_cost else subset["consumption_kwh"]
+            custom = list(
+                zip(
+                    subset["consumption_kwh"].fillna(0.0),
+                    subset["unit_rate_p"].fillna(0.0),
+                    subset["cost_gbp"].fillna(0.0),
+                    strict=False,
+                )
+            )
+            hover = (
+                "%{x|%Y-%m-%d %H:%M} (" + band + ")<br>"
+                "Cost: £%{customdata[2]:.3f}<br>"
+                "Usage: %{customdata[0]:.3f} kWh @ %{customdata[1]:.2f} p/kWh"
+                "<extra></extra>"
+            )
+            fig.add_trace(
+                go.Bar(
+                    name=f"{band} ({'£' if show_cost else 'kWh'})",
+                    x=subset["interval_start"],
+                    y=y_vals,
+                    marker_color=band_colors[band],
+                    customdata=custom,
+                    hovertemplate=hover,
+                ),
+                secondary_y=False,
+            )
+        fig.update_layout(barmode="overlay")
+    else:
+        fig.add_trace(
+            go.Bar(
+                name="Half-Hourly Usage (kWh)",
+                x=hh_df["interval_start"],
+                y=hh_df["consumption_kwh"],
+                marker_color="#2A9D8F",
+                hovertemplate="%{x|%Y-%m-%d %H:%M}<br>%{y:.3f} kWh<extra></extra>",
+            ),
+            secondary_y=False,
+        )
+
     if has_rates:
         fig.add_trace(
             go.Scatter(
@@ -639,19 +765,22 @@ def build_half_hourly_chart(hh_df: pd.DataFrame) -> go.Figure:
                 x=hh_df["interval_start"],
                 y=hh_df["unit_rate_p"],
                 mode="lines",
-                line=dict(color="#E76F51", width=2, shape="hv"),
+                line=dict(color="#F4A261", width=2, shape="hv"),
                 hovertemplate="%{x|%Y-%m-%d %H:%M}<br>Rate: %{y:.2f} p/kWh<extra></extra>",
             ),
             secondary_y=True,
         )
         fig.update_yaxes(title_text="Unit Rate (p/kWh)", secondary_y=True)
 
-    fig.update_yaxes(title_text="Consumption per 30 min (kWh)", secondary_y=False)
+    fig.update_yaxes(
+        title_text="Half-Hourly Cost (£)" if show_cost else "Consumption per 30 min (kWh)",
+        secondary_y=False,
+    )
     fig.update_layout(
         xaxis_title="Timestamp",
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
         margin=dict(l=20, r=20, t=35, b=20),
-        height=370,
+        height=390,
     )
     return fig
 
@@ -1401,6 +1530,7 @@ def main(settings: AppSettings | None = None) -> None:
     octopus_calls = 0
     tariff_label: str | None = None
     tariff_error: str | None = None
+    standing_charge_p: float | None = None
     weather_daily_all: list[dict[str, Any]] = []
 
     if demo_mode:
@@ -1415,6 +1545,7 @@ def main(settings: AppSettings | None = None) -> None:
             {"device_id": 100001, "building_id": 1, "name": "Demo Ecodan ATW Heat Pump"}
         ]
         tariff_label = "Demo Octopus Cosy (Time-of-Use)"
+        standing_charge_p = 60.0
         now_iso = datetime.now(UTC).isoformat()
         octopus_fetched_at = now_iso
         melcloud_fetched_at = now_iso
@@ -1486,12 +1617,17 @@ def main(settings: AppSettings | None = None) -> None:
         mel_daily_all = mel_payload["daily"]
         tariff_label = oct_payload.get("tariff_label")
         tariff_error = oct_payload.get("tariff_error")
+        standing_charge_p = oct_payload.get("standing_charge_p")
         octopus_calls = int(oct_payload.get("api_calls_made", 0))
         octopus_fetched_at = oct_payload.get("fetched_at_utc")
         melcloud_fetched_at = mel_payload.get("fetched_at_utc")
         melcloud_requests = int(mel_payload.get("report_requests_made", 0))
 
-    hh_filtered = [row for row in hh_all if selected_start <= row["date"] <= selected_end]
+    hh_filtered = classify_half_hourly_bands(
+        [row for row in hh_all if selected_start <= row["date"] <= selected_end]
+    )
+    band_daily = summarize_daily_tariff_bands(hh_filtered, standing_charge_p=standing_charge_p)
+    band_df = pd.DataFrame(band_daily)
     oct_daily_filtered = [
         row for row in oct_daily_all if selected_start <= row["date"] <= selected_end
     ]
@@ -1724,34 +1860,138 @@ def main(settings: AppSettings | None = None) -> None:
                     else "—"
                 ),
             )
+            st.subheader("Daily £ Cost by Tariff Tier (Exact Half-Hourly Rate × Usage)")
+            if not band_df.empty and band_df["total_cost_gbp"].notna().any():
+                st.plotly_chart(
+                    build_daily_tariff_band_cost_chart(band_df),
+                    use_container_width=True,
+                )
+
+            st.subheader("Daily Cost Split: Heat Pump Est. vs. Remaining Household")
             st.plotly_chart(build_daily_cost_chart(daily_df), use_container_width=True)
 
+            if not band_df.empty and band_df["total_cost_gbp"].notna().any():
+                st.subheader("Daily £ Totals Breakdown")
+                band_display = band_df[
+                    [
+                        "date",
+                        "total_kwh",
+                        "off_peak_cost_gbp",
+                        "standard_cost_gbp",
+                        "peak_cost_gbp",
+                        "usage_cost_gbp",
+                        "standing_charge_gbp",
+                        "total_cost_gbp",
+                        "avg_unit_rate_p",
+                    ]
+                ].rename(
+                    columns={
+                        "date": "Date",
+                        "total_kwh": "Total kWh",
+                        "off_peak_cost_gbp": "Off-Peak (£)",
+                        "standard_cost_gbp": "Standard (£)",
+                        "peak_cost_gbp": "Peak (£)",
+                        "usage_cost_gbp": "Usage Cost (£)",
+                        "standing_charge_gbp": "Standing (£)",
+                        "total_cost_gbp": "Daily Total (£)",
+                        "avg_unit_rate_p": "Avg p/kWh",
+                    }
+                )
+                st.dataframe(band_display, use_container_width=True, hide_index=True)
+
     with tab_hh:
-        st.subheader("Half-Hourly Smart Meter Consumption (Octopus Energy)")
+        st.subheader("Half-Hourly Smart Meter Consumption & Exact Cost (Octopus Energy)")
         if hh_df.empty:
             st.info(
                 "No half-hourly Octopus Energy readings were returned for this "
                 "date range. Smart meter readings typically settle 24–48 hours behind."
             )
         else:
+            has_hh_cost = "cost_gbp" in hh_df.columns and hh_df["cost_gbp"].notna().any()
             available_days = sorted(hh_df["date"].unique())
             day_filter_options = ["All selected days"] + [d.isoformat() for d in available_days]
-            chosen_day = st.selectbox(
-                "Inspect half-hourly timeline",
-                options=day_filter_options,
-                index=0,
-            )
+
+            hh_ctrl1, hh_ctrl2 = st.columns([2, 1])
+            with hh_ctrl1:
+                chosen_day = st.selectbox(
+                    "Inspect half-hourly timeline",
+                    options=day_filter_options,
+                    index=0,
+                )
+            with hh_ctrl2:
+                hh_metric_choice = st.radio(
+                    "Bar metric",
+                    options=["Cost (£)", "Usage (kWh)"] if has_hh_cost else ["Usage (kWh)"],
+                    index=0,
+                    horizontal=True,
+                )
 
             if chosen_day == "All selected days":
                 chart_hh_df = hh_df
+                selected_band_df = band_df
             else:
                 target_day = date.fromisoformat(chosen_day)
                 chart_hh_df = hh_df[hh_df["date"] == target_day]
+                selected_band_df = (
+                    band_df[band_df["date"] == target_day] if not band_df.empty else band_df
+                )
+
+            if has_hh_cost and not selected_band_df.empty:
+                period_total_gbp = float(selected_band_df["total_cost_gbp"].fillna(0.0).sum())
+                period_usage_gbp = float(selected_band_df["usage_cost_gbp"].fillna(0.0).sum())
+                period_offpeak_gbp = float(selected_band_df["off_peak_cost_gbp"].fillna(0.0).sum())
+                period_std_gbp = float(selected_band_df["standard_cost_gbp"].fillna(0.0).sum())
+                period_peak_gbp = float(selected_band_df["peak_cost_gbp"].fillna(0.0).sum())
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric(
+                    "Selected Total (£)"
+                    if chosen_day == "All selected days"
+                    else f"{chosen_day} Total",
+                    f"£{period_total_gbp:,.2f}",
+                    delta=f"Usage £{period_usage_gbp:,.2f}",
+                    delta_color="off",
+                )
+                m2.metric("Off-Peak / Dip (£)", f"£{period_offpeak_gbp:,.2f}")
+                m3.metric("Standard Rate (£)", f"£{period_std_gbp:,.2f}")
+                m4.metric("Peak Rate (£)", f"£{period_peak_gbp:,.2f}")
 
             st.plotly_chart(
-                build_half_hourly_chart(chart_hh_df),
+                build_half_hourly_chart(
+                    chart_hh_df,
+                    metric="cost" if hh_metric_choice == "Cost (£)" else "kwh",
+                ),
                 use_container_width=True,
             )
+
+            if has_hh_cost and not selected_band_df.empty:
+                st.subheader("Daily £ Totals (Sum of Half-Hourly kWh × Exact Tariff Rate)")
+                hh_daily_tbl = selected_band_df[
+                    [
+                        "date",
+                        "total_kwh",
+                        "off_peak_cost_gbp",
+                        "standard_cost_gbp",
+                        "peak_cost_gbp",
+                        "usage_cost_gbp",
+                        "standing_charge_gbp",
+                        "total_cost_gbp",
+                        "avg_unit_rate_p",
+                    ]
+                ].rename(
+                    columns={
+                        "date": "Date",
+                        "total_kwh": "Total kWh",
+                        "off_peak_cost_gbp": "Off-Peak (£)",
+                        "standard_cost_gbp": "Standard (£)",
+                        "peak_cost_gbp": "Peak (£)",
+                        "usage_cost_gbp": "Usage (£)",
+                        "standing_charge_gbp": "Standing (£)",
+                        "total_cost_gbp": "Daily Total (£)",
+                        "avg_unit_rate_p": "Avg p/kWh",
+                    }
+                )
+                st.dataframe(hh_daily_tbl, use_container_width=True, hide_index=True)
 
             st.subheader("Average Daily Half-Hourly Load Profile")
             st.caption(

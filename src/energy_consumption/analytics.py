@@ -341,3 +341,133 @@ def generate_demo_data(
         cursor += timedelta(days=1)
 
     return half_hourly, octopus_daily, melcloud_daily, weather_daily
+
+
+def classify_half_hourly_bands(
+    half_hourly_records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Annotate each half-hourly record with a tariff band ('Off-Peak', 'Standard', 'Peak').
+
+    Adapts automatically to flat (1-rate), dual-rate (e.g. Intelligent Go / E7),
+    3-tier (e.g. Octopus Cosy), and dynamic (e.g. Octopus Agile) tariffs.
+    """
+    rates = sorted(
+        {
+            round(float(r["unit_rate_p"]), 4)
+            for r in half_hourly_records
+            if r.get("unit_rate_p") is not None
+        }
+    )
+
+    if len(rates) <= 1:
+        low_cutoff = float("-inf")
+        high_cutoff = float("inf")
+    elif len(rates) == 2:
+        low_cutoff = rates[0]
+        high_cutoff = float("inf")
+    elif len(rates) == 3:
+        low_cutoff = rates[0]
+        high_cutoff = rates[2]
+    else:
+        all_rates = sorted(
+            float(r["unit_rate_p"]) for r in half_hourly_records if r.get("unit_rate_p") is not None
+        )
+        n = len(all_rates)
+        low_cutoff = all_rates[max(0, n // 4 - 1)]
+        high_cutoff = all_rates[min(n - 1, (3 * n) // 4)]
+
+    annotated: list[dict[str, Any]] = []
+    for rec in half_hourly_records:
+        item = dict(rec)
+        rate_val = rec.get("unit_rate_p")
+        if rate_val is None:
+            item["tariff_band"] = "Unknown"
+        else:
+            r_float = round(float(rate_val), 4)
+            if r_float <= low_cutoff:
+                item["tariff_band"] = "Off-Peak"
+            elif r_float >= high_cutoff:
+                item["tariff_band"] = "Peak"
+            else:
+                item["tariff_band"] = "Standard"
+        annotated.append(item)
+
+    return annotated
+
+
+def summarize_daily_tariff_bands(
+    half_hourly_records: list[dict[str, Any]],
+    *,
+    standing_charge_p: float | None = None,
+) -> list[dict[str, Any]]:
+    """Aggregate exact half-hourly costs (kWh × rate) into daily £ totals by tariff band."""
+    banded = classify_half_hourly_bands(half_hourly_records)
+    by_day: dict[date, dict[str, float]] = {}
+
+    for rec in banded:
+        day: date = rec["date"]
+        if day not in by_day:
+            by_day[day] = {
+                "total_kwh": 0.0,
+                "off_peak_kwh": 0.0,
+                "standard_kwh": 0.0,
+                "peak_kwh": 0.0,
+                "off_peak_cost_gbp": 0.0,
+                "standard_cost_gbp": 0.0,
+                "peak_cost_gbp": 0.0,
+                "usage_cost_gbp": 0.0,
+                "has_cost": 0.0,
+            }
+        bucket = by_day[day]
+        kwh = float(rec.get("consumption_kwh", 0.0))
+        cost = rec.get("cost_gbp")
+        band = rec.get("tariff_band", "Standard")
+
+        bucket["total_kwh"] += kwh
+        if band == "Off-Peak":
+            bucket["off_peak_kwh"] += kwh
+        elif band == "Peak":
+            bucket["peak_kwh"] += kwh
+        else:
+            bucket["standard_kwh"] += kwh
+
+        if cost is not None:
+            c_float = float(cost)
+            bucket["has_cost"] = 1.0
+            bucket["usage_cost_gbp"] += c_float
+            if band == "Off-Peak":
+                bucket["off_peak_cost_gbp"] += c_float
+            elif band == "Peak":
+                bucket["peak_cost_gbp"] += c_float
+            else:
+                bucket["standard_cost_gbp"] += c_float
+
+    sc_gbp = (float(standing_charge_p) / 100.0) if standing_charge_p is not None else 0.0
+    rows: list[dict[str, Any]] = []
+    for day in sorted(by_day):
+        b = by_day[day]
+        has_cost = b["has_cost"] > 0.0
+        usage_gbp = b["usage_cost_gbp"] if has_cost else None
+        total_gbp = (usage_gbp + sc_gbp) if usage_gbp is not None else None
+        avg_p = (
+            (usage_gbp * 100.0 / b["total_kwh"])
+            if (usage_gbp is not None and b["total_kwh"] > 0.0)
+            else None
+        )
+        rows.append(
+            {
+                "date": day,
+                "total_kwh": round(b["total_kwh"], 3),
+                "off_peak_kwh": round(b["off_peak_kwh"], 3),
+                "standard_kwh": round(b["standard_kwh"], 3),
+                "peak_kwh": round(b["peak_kwh"], 3),
+                "off_peak_cost_gbp": round(b["off_peak_cost_gbp"], 3) if has_cost else None,
+                "standard_cost_gbp": round(b["standard_cost_gbp"], 3) if has_cost else None,
+                "peak_cost_gbp": round(b["peak_cost_gbp"], 3) if has_cost else None,
+                "usage_cost_gbp": round(usage_gbp, 2) if usage_gbp is not None else None,
+                "standing_charge_gbp": round(sc_gbp, 2) if has_cost else None,
+                "total_cost_gbp": round(total_gbp, 2) if total_gbp is not None else None,
+                "avg_unit_rate_p": round(avg_p, 2) if avg_p is not None else None,
+            }
+        )
+    return rows
