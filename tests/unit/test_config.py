@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from energy_consumption.config import (
+    MANAGED_ENV_VARS,
     REQUIRED_ENV_VARS,
     _parse_dotenv_fallback,
     clear_env_credentials,
@@ -20,6 +21,14 @@ from energy_consumption.config import (
     load_settings,
     save_env_settings,
 )
+
+
+def _isolated_env(*, disable_keyring: bool = True) -> dict[str, str]:
+    """Return a copy of os.environ with app variables removed (preserving OS vars on Windows)."""
+    cleaned = {k: v for k, v in os.environ.items() if k not in MANAGED_ENV_VARS}
+    if disable_keyring:
+        cleaned["ENERGY_CONSUMPTION_DISABLE_KEYRING"] = "1"
+    return cleaned
 
 
 class TestConfig(unittest.TestCase):
@@ -94,7 +103,7 @@ class TestConfig(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, _isolated_env(), clear=True):
                 settings = load_settings(env_file=env_path)
                 self.assertTrue(settings.is_live_ready)
                 self.assertEqual(settings.encryption_mode, "auto")
@@ -234,64 +243,65 @@ class TestConfig(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("# My custom note\nCUSTOM_VAR=keep_me\n", encoding="utf-8")
 
-            saved = save_env_settings(
-                target,
-                {
-                    "OCTOPUS_API_KEY": "sk_live_abc#123",
-                    "OCTOPUS_MPAN": "1234567890123",
-                    "OCTOPUS_SERIAL": "12A3456789",
-                    "MELCLOUD_EMAIL": "user@example.com",
-                    "MELCLOUD_PASSWORD": "my pass=word",
-                    "LOCAL_TIMEZONE": "Europe/London",
-                },
-            )
-            self.assertEqual(saved, target)
+            with patch.dict(os.environ, _isolated_env(), clear=True):
+                saved = save_env_settings(
+                    target,
+                    {
+                        "OCTOPUS_API_KEY": "sk_live_abc#123",
+                        "OCTOPUS_MPAN": "1234567890123",
+                        "OCTOPUS_SERIAL": "12A3456789",
+                        "MELCLOUD_EMAIL": "user@example.com",
+                        "MELCLOUD_PASSWORD": "my pass=word",
+                        "LOCAL_TIMEZONE": "Europe/London",
+                    },
+                )
+                self.assertEqual(saved, target)
 
-            # Verify owner-only permissions (0600) on POSIX.
-            if os.name == "posix":
-                mode = stat.S_IMODE(target.stat().st_mode)
-                self.assertEqual(mode, 0o600)
+                # Verify owner-only permissions (0600) on POSIX.
+                if os.name == "posix":
+                    mode = stat.S_IMODE(target.stat().st_mode)
+                    self.assertEqual(mode, 0o600)
 
-            raw_text = target.read_text(encoding="utf-8")
-            self.assertIn("# My custom note", raw_text)
-            self.assertIn("CUSTOM_VAR=keep_me", raw_text)
-            # Encrypted by default: no plaintext credentials on disk!
-            self.assertNotIn("sk_live_abc#123", raw_text)
-            self.assertNotIn("my pass=word", raw_text)
-            self.assertIn("enc:v1:", raw_text)
+                raw_text = target.read_text(encoding="utf-8")
+                self.assertIn("# My custom note", raw_text)
+                self.assertIn("CUSTOM_VAR=keep_me", raw_text)
+                # Encrypted by default: no plaintext credentials on disk!
+                self.assertNotIn("sk_live_abc#123", raw_text)
+                self.assertNotIn("my pass=word", raw_text)
+                self.assertIn("enc:v1:", raw_text)
 
-            # Verify clean decrypted round-trip through load_settings().
-            with patch.dict(os.environ, {}, clear=True):
+                # Verify clean decrypted round-trip through load_settings().
                 settings = load_settings(env_file=target)
-            self.assertTrue(settings.is_live_ready)
-            self.assertEqual(settings.encryption_mode, "auto")
-            assert settings.octopus is not None and settings.melcloud is not None
-            self.assertEqual(settings.octopus.api_key, "sk_live_abc#123")
-            self.assertEqual(settings.melcloud.password, "my pass=word")
+                self.assertTrue(settings.is_live_ready)
+                self.assertEqual(settings.encryption_mode, "auto")
+                assert settings.octopus is not None and settings.melcloud is not None
+                self.assertEqual(settings.octopus.api_key, "sk_live_abc#123")
+                self.assertEqual(settings.melcloud.password, "my pass=word")
 
-            # Verify clearing credentials removes only managed credential keys.
-            clear_env_credentials(target)
-            after_clear = target.read_text(encoding="utf-8")
-            self.assertIn("CUSTOM_VAR=keep_me", after_clear)
-            self.assertIn("LOCAL_TIMEZONE=Europe/London", after_clear)
-            self.assertNotIn("OCTOPUS_API_KEY", after_clear)
-            self.assertNotIn("MELCLOUD_PASSWORD", after_clear)
+                # Verify clearing credentials removes only managed credential keys.
+                clear_env_credentials(target)
+                after_clear = target.read_text(encoding="utf-8")
+                self.assertIn("CUSTOM_VAR=keep_me", after_clear)
+                self.assertIn("LOCAL_TIMEZONE=Europe/London", after_clear)
+                self.assertNotIn("OCTOPUS_API_KEY", after_clear)
+                self.assertNotIn("MELCLOUD_PASSWORD", after_clear)
 
     def test_passphrase_encrypted_save_lock_and_unlock(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env_path = Path(tmp) / ".env"
-            save_env_settings(
-                env_path,
-                {
-                    "OCTOPUS_API_KEY": "sk_live_vault",
-                    "OCTOPUS_MPAN": "1234567890123",
-                    "OCTOPUS_SERIAL": "12A3456789",
-                    "MELCLOUD_EMAIL": "vault@example.com",
-                    "MELCLOUD_PASSWORD": "ultra-secret-password",
-                },
-                encrypt=True,
-                passphrase="strong-master-passphrase",
-            )
+            with patch.dict(os.environ, _isolated_env(), clear=True):
+                save_env_settings(
+                    env_path,
+                    {
+                        "OCTOPUS_API_KEY": "sk_live_vault",
+                        "OCTOPUS_MPAN": "1234567890123",
+                        "OCTOPUS_SERIAL": "12A3456789",
+                        "MELCLOUD_EMAIL": "vault@example.com",
+                        "MELCLOUD_PASSWORD": "ultra-secret-password",
+                    },
+                    encrypt=True,
+                    passphrase="strong-master-passphrase",
+                )
 
             raw_text = env_path.read_text(encoding="utf-8")
             self.assertIn("ENCRYPTION_MODE=passphrase", raw_text)
@@ -300,19 +310,19 @@ class TestConfig(unittest.TestCase):
             self.assertFalse((Path(tmp) / ".master.key").exists())
 
             # Without passphrase -> locked cleanly.
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, _isolated_env(), clear=True):
                 locked = load_settings(env_file=env_path)
             self.assertTrue(locked.credentials_locked)
             self.assertFalse(locked.is_live_ready)
 
             # Wrong passphrase -> locked with clear error.
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, _isolated_env(), clear=True):
                 wrong = load_settings(env_file=env_path, passphrase="wrong-password")
             self.assertTrue(wrong.credentials_locked)
             self.assertIsNotNone(wrong.encryption_error)
 
             # Correct passphrase -> unlocked in memory.
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, _isolated_env(), clear=True):
                 unlocked = load_settings(env_file=env_path, passphrase="strong-master-passphrase")
             self.assertFalse(unlocked.credentials_locked)
             self.assertTrue(unlocked.is_live_ready)
@@ -366,7 +376,7 @@ class TestConfig(unittest.TestCase):
             self.assertIn("USE_SYSTEM_KEYRING=true", raw_text)
             self.assertFalse((Path(tmp) / ".master.key").exists())
 
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, _isolated_env(disable_keyring=False), clear=True):
                 settings = load_settings(env_file=env_path, keyring_module=fake_kr)
             self.assertTrue(settings.is_live_ready)
             self.assertEqual(settings.key_storage, "keyring")

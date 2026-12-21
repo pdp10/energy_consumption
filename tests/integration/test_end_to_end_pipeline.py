@@ -19,7 +19,7 @@ from energy_consumption.analytics import (
     combine_daily_consumption,
     summarize_consumption,
 )
-from energy_consumption.config import load_settings
+from energy_consumption.config import MANAGED_ENV_VARS, load_settings
 from energy_consumption.melcloud_client import (
     MelCloudConfig,
     fetch_atw_energy_consumption,
@@ -237,7 +237,9 @@ class TestEndToEndPipelineIntegration(unittest.TestCase):
                     encoding="utf-8",
                 )
 
-                with patch.dict(os.environ, {}, clear=True):
+                clean_env = {k: v for k, v in os.environ.items() if k not in MANAGED_ENV_VARS}
+                clean_env["ENERGY_CONSUMPTION_DISABLE_KEYRING"] = "1"
+                with patch.dict(os.environ, clean_env, clear=True):
                     settings = load_settings(env_file=env_path)
 
                 self.assertTrue(settings.is_live_ready)

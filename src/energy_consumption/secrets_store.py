@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 KEYRING_SERVICE_NAME = "energy-consumption-dashboard"
@@ -22,6 +23,10 @@ def _import_keyring() -> Any | None:
 
 def is_keyring_available(*, keyring_module: Any | None = None) -> bool:
     """Return True when a functional system keyring backend is available."""
+    if keyring_module is None and os.environ.get(
+        "ENERGY_CONSUMPTION_DISABLE_KEYRING", ""
+    ).strip().lower() in ("1", "true", "yes"):
+        return False
     kr = keyring_module if keyring_module is not None else _import_keyring()
     if kr is None:
         return False

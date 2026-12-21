@@ -408,8 +408,13 @@ async def _fetch_atw_energy_async(
     melcloud_module: Any | None = None,
 ) -> dict[str, Any]:
     """Authenticate via pymelcloud, discover ATW heat pumps, and fetch daily kWh."""
+    mel: Any
     if melcloud_module is None:
-        import pymelcloud as melcloud_module
+        import pymelcloud
+
+        mel = pymelcloud
+    else:
+        mel = melcloud_module
 
     owns_session = session is None
     if owns_session:
@@ -419,7 +424,7 @@ async def _fetch_atw_energy_async(
 
     try:
         try:
-            token = await melcloud_module.login(config.email, config.password, session=session)
+            token = await mel.login(config.email, config.password, session=session)
         except AttributeError as exc:
             # pymelcloud raises AttributeError when LoginData is None (bad creds).
             raise MelCloudAPIError("MELCloud login failed: invalid email or password.") from exc
@@ -443,11 +448,11 @@ async def _fetch_atw_energy_async(
             )
 
         try:
-            devices_by_type = await melcloud_module.get_devices(token, session=session)
+            devices_by_type = await mel.get_devices(token, session=session)
         except Exception as exc:
             raise MelCloudAPIError(f"Failed to list MELCloud devices: {exc}") from exc
 
-        atw_devices = devices_by_type.get(melcloud_module.DEVICE_TYPE_ATW, [])
+        atw_devices = devices_by_type.get(mel.DEVICE_TYPE_ATW, [])
         if not atw_devices:
             found_types = [
                 f"{dtype}: {len(devs)}" for dtype, devs in devices_by_type.items() if devs

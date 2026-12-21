@@ -45,7 +45,7 @@ def geocode_location(
         try:
             resp = http.get(
                 base_url,
-                params={"name": cleaned, "count": 1, "language": "en", "format": "json"},
+                params={"name": cleaned, "count": "1", "language": "en", "format": "json"},
                 timeout=timeout_seconds,
             )
         except requests.RequestException as exc:
