@@ -4,7 +4,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue?logo=python&logoColor=white)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Code style: Ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](pyproject.toml)
-[![Version](https://img.shields.io/badge/version-0.1.0-brightgreen)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.0-brightgreen)](CHANGELOG.md)
 
 A local, on-demand Python Streamlit dashboard that correlates whole-house electricity usage from the **Octopus Energy REST API** with Air-to-Water (ATW / Ecodan) heat pump consumption from **Mitsubishi Electric MELCloud** (via `pymelcloud`).
 
@@ -12,15 +12,15 @@ A local, on-demand Python Streamlit dashboard that correlates whole-house electr
 
 ## Highlights
 
-- **Clear Energy Breakdown**: Displays **Total House kWh**, **Heat Pump kWh** (with Space Heating vs. Domestic Hot Water breakdown), **Remaining Household kWh**, and **Heat Pump Share (%)**.
-- **Interactive Visualizations**: Stacked or side-by-side daily comparison charts, heat pump share trend, half-hourly Octopus smart meter timeline, and average 30-minute daily load profile, plus CSV export.
-- **MELCloud Rate-Limit Safe**:
-  - Prefetches a 28-day window once on demand and caches responses in Streamlit (`@st.cache_data`, 1-hour TTL).
-  - Adjusting date filters inside the cached window slices locally with **zero** network requests.
-  - Longer date spans are automatically chunked into ≤ 28-day requests so MELCloud stays at daily granularity, with a polite delay between chunks.
-  - Includes a 60-second cooldown guard on the manual **Refresh Data** button.
-- **Demo Mode**: Explore the full UI with deterministic synthetic data before adding your credentials.
-- **Packaged & Tested**: PEP 621 `src/` package layout, CLI entry point (`energy-dashboard`), unit + integration tests, static typing (`mypy`), linting (`ruff`), and GitHub Actions CI/CD.
+- **Clear Energy & Efficiency Breakdown**: Displays **Total House kWh**, **Heat Pump kWh** (Space Heating vs. Domestic Hot Water), **Remaining Household kWh**, **Heat Pump Share (%)**, and **COP / SCOP** (`Heat Produced ÷ Electricity Consumed`).
+- **Octopus Tariff Cost Analysis**: Automatically fetches half-hourly Octopus unit rates (e.g., Cosy, Agile, Intelligent, Flexible) and standing charges—or uses an optional flat rate—to compute daily £ cost and effective p/kWh.
+- **Outdoor Temperature Overlay**: Optional free **Open-Meteo** weather overlay (°C) on the daily comparison chart plus a **COP vs. Outdoor Temperature** efficiency scatter plot.
+- **MELCloud Rate-Limit Safe & Persistent Local SQLite Cache**:
+  - Persists completed past days in `~/.local/share/energy-consumption/cache.db` (mode `0600`) so reopening days later fetches only missing/recent delta days.
+  - Adjusting date filters inside cached history makes **zero** network calls.
+  - Ranges `> 28` days are chunked automatically with polite delays, plus a 60-second cooldown guard on manual refreshes.
+- **Ubuntu Desktop Ready**: Lightweight `.deb` installer, Ubuntu Applications menu launcher + SVG icon, GUI **⚙️ Settings** page (with optional GNOME Keyring secret storage & connection tester), and 1-click **⏻ Stop Dashboard** (`energy-dashboard --stop` / `--status`).
+- **Demo Mode**: Explore the full UI (including COP, Octopus Cosy pricing, and outdoor weather) before connecting accounts.
 
 ---
 
@@ -34,7 +34,29 @@ A local, on-demand Python Streamlit dashboard that correlates whole-house electr
 
 ---
 
-## Quick Start
+## Install on Ubuntu LTS (`.deb` Package)
+
+A lightweight `.deb` package (`Architecture: all`, compatible with Ubuntu 22.04 / 24.04 / 26.04 LTS on `amd64` and `arm64`) is built automatically on every GitHub Release and can also be built locally with `bash packaging/deb/build_deb.sh`.
+
+1. **Install the `.deb` package** (requires internet access during install to populate `/opt/energy-consumption/venv`):
+   ```bash
+   sudo apt update
+   sudo apt install ./energy-consumption_0.2.0-1_all.deb
+   ```
+
+2. **Launch and configure credentials in the GUI**
+   - Open **Home Energy & Heat Pump Dashboard** from the Ubuntu Applications menu (or run `energy-dashboard` in a terminal).
+   - Switch to **⚙️ Settings** in the sidebar, enter your Octopus Energy and MELCloud credentials, and click **Save Settings** (stored locally in `~/.config/energy-consumption/.env` with `0600` owner-only permissions).
+   - *(Optional)* You can also test your connections right inside **⚙️ Settings**, or configure `.env` manually from `/etc/energy-consumption/env.example`.
+
+To uninstall cleanly (including `/opt/energy-consumption/venv`):
+```bash
+sudo apt purge energy-consumption
+```
+
+---
+
+## Quick Start (From Source)
 
 1. **Clone the repository and enter the directory**
    ```bash

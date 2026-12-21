@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DIR="/opt/energy-consumption"
+VENV_DIR="${APP_DIR}/venv"
+
+case "${1:-}" in
+    remove)
+        rm -rf "${VENV_DIR}"
+        ;;
+    purge)
+        rm -rf "${VENV_DIR}"
+        rm -rf /etc/energy-consumption
+        ;;
+    upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+        ;;
+    *)
+        echo "postrm called with unknown argument '${1:-}'" >&2
+        exit 1
+        ;;
+esac
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor || true
+fi
+
+exit 0

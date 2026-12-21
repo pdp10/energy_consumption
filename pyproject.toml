@@ -36,6 +36,7 @@ classifiers = [
 ]
 dependencies = [
   "aiohttp>=3.10.0",
+  "keyring>=25.0.0",
   "pandas>=2.2.0",
   "plotly>=5.24.0",
   "pymelcloud>=2.6.0",

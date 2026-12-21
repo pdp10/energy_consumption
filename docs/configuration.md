@@ -1,6 +1,25 @@
 # Configuration Guide
 
-The dashboard reads credentials from a local `.env` file (or standard environment variables).
+The dashboard reads credentials from a `.env` file (or standard environment variables), and you can configure them either directly in the **GUI (`⚙️ Settings`)** or by editing `.env` manually.
+
+## Configuring via GUI (`⚙️ Settings`)
+
+1. Launch the dashboard (`energy-dashboard`, `streamlit run app.py`, or via the Ubuntu Applications menu).
+2. Select **⚙️ Settings** in the left sidebar.
+3. Fill in your Octopus Energy and MELCloud credentials and click **Save Settings**.
+   - Credentials are written atomically to your user `.env` file (default `~/.config/energy-consumption/.env`, or your active writable `.env`) with owner-only permissions (`0600`).
+   - Existing secret fields (`OCTOPUS_API_KEY`, `MELCLOUD_PASSWORD`) are never echoed back into the UI; leave them blank to keep saved values when editing other fields.
+   - Use **Test Connections** to verify Octopus Energy and MELCloud credentials on demand.
+
+## `.env` Search Order
+
+When starting the dashboard, it automatically loads the first existing `.env` file in this order:
+
+1. `ENERGY_CONSUMPTION_ENV_FILE` environment variable (if set)
+2. `./.env` (current working directory — ideal when running from a source checkout)
+3. `$XDG_CONFIG_HOME/energy-consumption/.env` (defaults to `~/.config/energy-consumption/.env` — recommended for `.deb` / desktop launcher installs)
+4. `/etc/energy-consumption/.env` (optional system-wide location)
+5. Repository root `.env` (fallback for editable/source installs)
 
 ## Environment Variables
 

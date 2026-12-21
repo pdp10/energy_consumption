@@ -119,6 +119,8 @@ class TestMelCloudParser(unittest.TestCase):
             "HotWater": [2.0, 2.5, 3.0, 1.5],
             "Cooling": [0.0, 0.0, 0.2, 0.0],
             "Auto": [0.5, 0.0, 0.0, 0.0],
+            "ProducedHeating": [35.0, 40.0, 30.0, 0.0],
+            "ProducedHotWater": [5.0, 6.0, 7.5, 3.0],
         }
         rows = parse_energy_report(report, date(2025, 12, 30), date(2026, 1, 2))
         self.assertEqual(
@@ -127,6 +129,9 @@ class TestMelCloudParser(unittest.TestCase):
         )
         self.assertAlmostEqual(rows[0]["heat_pump_kwh"], 12.5)
         self.assertAlmostEqual(rows[0]["other_kwh"], 0.5)
+        self.assertAlmostEqual(rows[0]["heating_produced_kwh"], 35.0)
+        self.assertAlmostEqual(rows[0]["hot_water_produced_kwh"], 5.0)
+        self.assertAlmostEqual(rows[0]["heat_produced_kwh"], 40.0)
         self.assertAlmostEqual(rows[2]["cooling_kwh"], 0.2)
         self.assertAlmostEqual(rows[3]["heat_pump_kwh"], 1.5)
 

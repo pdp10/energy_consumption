@@ -283,9 +283,7 @@ class TestEndToEndPipelineIntegration(unittest.TestCase):
                 )
 
                 # 3. Combine & summarize end-to-end.
-                combined = combine_daily_consumption(
-                    oct_daily, mel_result["daily"], start, end
-                )
+                combined = combine_daily_consumption(oct_daily, mel_result["daily"], start, end)
                 summary = summarize_consumption(combined)
 
                 self.assertEqual(summary["days"], 35)

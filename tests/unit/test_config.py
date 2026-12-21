@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,8 +12,12 @@ from unittest.mock import patch
 from energy_consumption.config import (
     REQUIRED_ENV_VARS,
     _parse_dotenv_fallback,
+    clear_env_credentials,
+    default_writable_env_path,
+    discover_env_file,
     load_dotenv_file,
     load_settings,
+    save_env_settings,
 )
 
 
@@ -93,6 +98,186 @@ class TestConfig(unittest.TestCase):
                 self.assertTrue(settings.is_live_ready)
                 assert settings.octopus is not None
                 self.assertEqual(settings.octopus.mpan, "9999999999999")
+
+    def test_discover_env_file_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cwd_dir = root / "cwd"
+            home_dir = root / "home"
+            xdg_dir = root / "xdg"
+            repo_dir = root / "repo"
+            explicit_file = root / "custom.env"
+
+            cwd_dir.mkdir()
+            (xdg_dir / "energy-consumption").mkdir(parents=True)
+            repo_dir.mkdir()
+
+            # 1. Nothing exists -> None
+            self.assertIsNone(
+                discover_env_file(cwd=cwd_dir, home=home_dir, repo_root=repo_dir, environ={})
+            )
+
+            # 2. Repo root fallback
+            repo_env = repo_dir / ".env"
+            repo_env.write_text("OCTOPUS_API_KEY=repo\n", encoding="utf-8")
+            self.assertEqual(
+                discover_env_file(cwd=cwd_dir, home=home_dir, repo_root=repo_dir, environ={}),
+                repo_env,
+            )
+
+            # 3. XDG config overrides repo root
+            xdg_env = xdg_dir / "energy-consumption" / ".env"
+            xdg_env.write_text("OCTOPUS_API_KEY=xdg\n", encoding="utf-8")
+            self.assertEqual(
+                discover_env_file(
+                    cwd=cwd_dir,
+                    home=home_dir,
+                    repo_root=repo_dir,
+                    environ={"XDG_CONFIG_HOME": str(xdg_dir)},
+                ),
+                xdg_env,
+            )
+
+            # 4. CWD .env overrides XDG config
+            cwd_env = cwd_dir / ".env"
+            cwd_env.write_text("OCTOPUS_API_KEY=cwd\n", encoding="utf-8")
+            self.assertEqual(
+                discover_env_file(
+                    cwd=cwd_dir,
+                    home=home_dir,
+                    repo_root=repo_dir,
+                    environ={"XDG_CONFIG_HOME": str(xdg_dir)},
+                ),
+                cwd_env,
+            )
+
+            # 5. ENERGY_CONSUMPTION_ENV_FILE overrides everything
+            explicit_file.write_text("OCTOPUS_API_KEY=explicit\n", encoding="utf-8")
+            self.assertEqual(
+                discover_env_file(
+                    cwd=cwd_dir,
+                    home=home_dir,
+                    repo_root=repo_dir,
+                    environ={
+                        "XDG_CONFIG_HOME": str(xdg_dir),
+                        "ENERGY_CONSUMPTION_ENV_FILE": str(explicit_file),
+                    },
+                ),
+                explicit_file,
+            )
+
+    def test_default_writable_env_path_and_save_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cwd_dir = root / "cwd"
+            home_dir = root / "home"
+            xdg_dir = root / "xdg"
+            cwd_dir.mkdir()
+            home_dir.mkdir()
+
+            # When nothing exists yet, defaults to $XDG_CONFIG_HOME/energy-consumption/.env
+            target = default_writable_env_path(
+                cwd=cwd_dir,
+                home=home_dir,
+                repo_root=None,
+                environ={"XDG_CONFIG_HOME": str(xdg_dir)},
+            )
+            self.assertEqual(target, xdg_dir / "energy-consumption" / ".env")
+
+            # Seed an unrelated comment & custom variable, then save credentials.
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("# My custom note\nCUSTOM_VAR=keep_me\n", encoding="utf-8")
+
+            saved = save_env_settings(
+                target,
+                {
+                    "OCTOPUS_API_KEY": "sk_live_abc#123",
+                    "OCTOPUS_MPAN": "1234567890123",
+                    "OCTOPUS_SERIAL": "12A3456789",
+                    "MELCLOUD_EMAIL": "user@example.com",
+                    "MELCLOUD_PASSWORD": "my pass=word",
+                    "LOCAL_TIMEZONE": "Europe/London",
+                },
+            )
+            self.assertEqual(saved, target)
+
+            # Verify owner-only permissions (0600) on POSIX.
+            mode = stat.S_IMODE(target.stat().st_mode)
+            self.assertEqual(mode, 0o600)
+
+            raw_text = target.read_text(encoding="utf-8")
+            self.assertIn("# My custom note", raw_text)
+            self.assertIn("CUSTOM_VAR=keep_me", raw_text)
+
+            # Verify clean round-trip through load_settings().
+            with patch.dict(os.environ, {}, clear=True):
+                settings = load_settings(env_file=target)
+            self.assertTrue(settings.is_live_ready)
+            assert settings.octopus is not None and settings.melcloud is not None
+            self.assertEqual(settings.octopus.api_key, "sk_live_abc#123")
+            self.assertEqual(settings.melcloud.password, "my pass=word")
+
+            # Verify clearing credentials removes only managed credential keys.
+            clear_env_credentials(target)
+            after_clear = target.read_text(encoding="utf-8")
+            self.assertIn("CUSTOM_VAR=keep_me", after_clear)
+            self.assertIn("LOCAL_TIMEZONE=Europe/London", after_clear)
+            self.assertNotIn("OCTOPUS_API_KEY", after_clear)
+            self.assertNotIn("MELCLOUD_PASSWORD", after_clear)
+
+    def test_keyring_backed_save_strips_secrets_from_dotenv_and_loads_them(self) -> None:
+        class _Backend:
+            pass
+
+        class _FakeKeyring:
+            def __init__(self) -> None:
+                self.data: dict[tuple[str, str], str] = {}
+
+            def get_keyring(self) -> object:
+                return _Backend()
+
+            def set_password(self, service: str, key: str, value: str) -> None:
+                self.data[(service, key)] = value
+
+            def get_password(self, service: str, key: str) -> str | None:
+                return self.data.get((service, key))
+
+            def delete_password(self, service: str, key: str) -> None:
+                self.data.pop((service, key), None)
+
+        fake_kr = _FakeKeyring()
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            save_env_settings(
+                env_path,
+                {
+                    "OCTOPUS_API_KEY": "sk_live_kr",
+                    "OCTOPUS_MPAN": "1234567890123",
+                    "OCTOPUS_SERIAL": "12A3456789",
+                    "MELCLOUD_EMAIL": "kr@example.com",
+                    "MELCLOUD_PASSWORD": "kr_password",
+                    "WEATHER_LOCATION": "Oxford",
+                    "WEATHER_LATITUDE": "51.7520",
+                    "WEATHER_LONGITUDE": "-1.2577",
+                },
+                use_system_keyring=True,
+                keyring_module=fake_kr,
+            )
+
+            raw_text = env_path.read_text(encoding="utf-8")
+            self.assertNotIn("sk_live_kr", raw_text)
+            self.assertNotIn("kr_password", raw_text)
+            self.assertIn("USE_SYSTEM_KEYRING=true", raw_text)
+
+            with patch.dict(os.environ, {}, clear=True):
+                settings = load_settings(env_file=env_path, keyring_module=fake_kr)
+            self.assertTrue(settings.is_live_ready)
+            self.assertTrue(settings.use_system_keyring)
+            assert settings.octopus is not None and settings.melcloud is not None
+            assert settings.weather is not None
+            self.assertEqual(settings.octopus.api_key, "sk_live_kr")
+            self.assertEqual(settings.melcloud.password, "kr_password")
+            self.assertEqual(settings.weather.location_name, "Oxford")
 
 
 if __name__ == "__main__":

@@ -27,6 +27,12 @@ CONSUMPTION_MODE_KEYS: dict[str, str] = {
     "Other": "other_kwh",
 }
 
+PRODUCTION_MODE_KEYS: dict[str, tuple[str, ...]] = {
+    "heating_produced_kwh": ("ProducedHeating", "HeatingProduced"),
+    "hot_water_produced_kwh": ("ProducedHotWater", "HotWaterProduced"),
+    "cooling_produced_kwh": ("ProducedCooling", "CoolingProduced"),
+}
+
 
 class MelCloudAPIError(RuntimeError):
     """Raised when MELCloud authentication, device discovery, or reporting fails."""
@@ -58,9 +64,7 @@ def _melcloud_headers(token: str) -> dict[str, str]:
         return dict(pymelcloud_headers(token))
     except Exception:
         return {
-            "User-Agent": (
-                "Mozilla/5.0 (X11; Linux x86_64; rv:73.0) Gecko/20100101 Firefox/73.0"
-            ),
+            "User-Agent": ("Mozilla/5.0 (X11; Linux x86_64; rv:73.0) Gecko/20100101 Firefox/73.0"),
             "Accept": "application/json, text/javascript, */*; q=0.01",
             "Accept-Language": "en-US,en;q=0.5",
             "X-MitsContextKey": token,
@@ -141,9 +145,7 @@ def _resolve_daily_dates(
 
     first_day = int_labels[0]
     if first_day != report_from.day:
-        candidates = [
-            report_from + timedelta(days=offset) for offset in (-1, 1, -2, 2)
-        ]
+        candidates = [report_from + timedelta(days=offset) for offset in (-1, 1, -2, 2)]
         matched = next((c for c in candidates if c.day == first_day), None)
         if matched is not None:
             year, month = matched.year, matched.month
@@ -193,6 +195,16 @@ def parse_energy_report(
             mode_series[api_key] = parsed_values
             max_len = max(max_len, len(parsed_values))
 
+    prod_series: dict[str, list[float]] = {}
+    for target_col, candidate_keys in PRODUCTION_MODE_KEYS.items():
+        for api_key in candidate_keys:
+            raw_values = report.get(api_key)
+            if isinstance(raw_values, list):
+                parsed_values = [_safe_float(v) for v in raw_values]
+                prod_series[target_col] = parsed_values
+                max_len = max(max_len, len(parsed_values))
+                break
+
     if max_len == 0:
         return []
 
@@ -210,7 +222,9 @@ def parse_energy_report(
         }
         for api_key, target_col in CONSUMPTION_MODE_KEYS.items():
             buckets[target_col] += sum(mode_series.get(api_key, []))
+        prod_buckets = {col: sum(prod_series.get(col, [])) for col in PRODUCTION_MODE_KEYS}
         total_hp = sum(buckets.values())
+        total_prod = sum(prod_buckets.values())
         return [
             {
                 "date": report_from,
@@ -219,6 +233,10 @@ def parse_energy_report(
                 "cooling_kwh": round(buckets["cooling_kwh"], 4),
                 "other_kwh": round(buckets["other_kwh"], 4),
                 "heat_pump_kwh": round(total_hp, 4),
+                "heating_produced_kwh": round(prod_buckets["heating_produced_kwh"], 4),
+                "hot_water_produced_kwh": round(prod_buckets["hot_water_produced_kwh"], 4),
+                "cooling_produced_kwh": round(prod_buckets["cooling_produced_kwh"], 4),
+                "heat_produced_kwh": round(total_prod, 4),
             }
         ]
 
@@ -242,7 +260,13 @@ def parse_energy_report(
             if series and idx < len(series):
                 buckets[target_col] += series[idx]
 
+        prod_buckets = {col: 0.0 for col in PRODUCTION_MODE_KEYS}
+        for col, series in prod_series.items():
+            if series and idx < len(series):
+                prod_buckets[col] += series[idx]
+
         total_hp = sum(buckets.values())
+        total_prod = sum(prod_buckets.values())
         records.append(
             {
                 "date": day,
@@ -251,6 +275,10 @@ def parse_energy_report(
                 "cooling_kwh": round(buckets["cooling_kwh"], 4),
                 "other_kwh": round(buckets["other_kwh"], 4),
                 "heat_pump_kwh": round(total_hp, 4),
+                "heating_produced_kwh": round(prod_buckets["heating_produced_kwh"], 4),
+                "hot_water_produced_kwh": round(prod_buckets["hot_water_produced_kwh"], 4),
+                "cooling_produced_kwh": round(prod_buckets["cooling_produced_kwh"], 4),
+                "heat_produced_kwh": round(total_prod, 4),
             }
         )
 
@@ -273,18 +301,34 @@ def _extract_device_today_fallback(device: Any) -> dict[str, Any] | None:
     cooling = _safe_float(device.get_device_prop("DailyCoolingEnergyConsumed"))
 
     if heating == 0.0 and hot_water == 0.0 and cooling == 0.0:
-        heating = _safe_float(
-            device.get_device_prop("HeatingEnergyConsumedRate1")
-        ) + _safe_float(device.get_device_prop("HeatingEnergyConsumedRate2"))
+        heating = _safe_float(device.get_device_prop("HeatingEnergyConsumedRate1")) + _safe_float(
+            device.get_device_prop("HeatingEnergyConsumedRate2")
+        )
         hot_water = _safe_float(
             device.get_device_prop("HotWaterEnergyConsumedRate1")
         ) + _safe_float(device.get_device_prop("HotWaterEnergyConsumedRate2"))
-        cooling = _safe_float(
-            device.get_device_prop("CoolingEnergyConsumedRate1")
-        ) + _safe_float(device.get_device_prop("CoolingEnergyConsumedRate2"))
+        cooling = _safe_float(device.get_device_prop("CoolingEnergyConsumedRate1")) + _safe_float(
+            device.get_device_prop("CoolingEnergyConsumedRate2")
+        )
+
+    heating_prod = _safe_float(device.get_device_prop("DailyHeatingEnergyProduced"))
+    hot_water_prod = _safe_float(device.get_device_prop("DailyHotWaterEnergyProduced"))
+    cooling_prod = _safe_float(device.get_device_prop("DailyCoolingEnergyProduced"))
+
+    if heating_prod == 0.0 and hot_water_prod == 0.0 and cooling_prod == 0.0:
+        heating_prod = _safe_float(
+            device.get_device_prop("HeatingEnergyProducedRate1")
+        ) + _safe_float(device.get_device_prop("HeatingEnergyProducedRate2"))
+        hot_water_prod = _safe_float(
+            device.get_device_prop("HotWaterEnergyProducedRate1")
+        ) + _safe_float(device.get_device_prop("HotWaterEnergyProducedRate2"))
+        cooling_prod = _safe_float(
+            device.get_device_prop("CoolingEnergyProducedRate1")
+        ) + _safe_float(device.get_device_prop("CoolingEnergyProducedRate2"))
 
     total = heating + hot_water + cooling
-    if total <= 0.0:
+    total_prod = heating_prod + hot_water_prod + cooling_prod
+    if total <= 0.0 and total_prod <= 0.0:
         return None
 
     return {
@@ -294,6 +338,10 @@ def _extract_device_today_fallback(device: Any) -> dict[str, Any] | None:
         "cooling_kwh": round(cooling, 4),
         "other_kwh": 0.0,
         "heat_pump_kwh": round(total, 4),
+        "heating_produced_kwh": round(heating_prod, 4),
+        "hot_water_produced_kwh": round(hot_water_prod, 4),
+        "cooling_produced_kwh": round(cooling_prod, 4),
+        "heat_produced_kwh": round(total_prod, 4),
     }
 
 
@@ -348,9 +396,7 @@ async def _post_energy_report(
     except MelCloudAPIError:
         raise
     except Exception as exc:
-        raise MelCloudAPIError(
-            f"Network error fetching MELCloud energy report: {exc}"
-        ) from exc
+        raise MelCloudAPIError(f"Network error fetching MELCloud energy report: {exc}") from exc
 
 
 async def _fetch_atw_energy_async(
@@ -375,14 +421,10 @@ async def _fetch_atw_energy_async(
 
     try:
         try:
-            token = await melcloud_module.login(
-                config.email, config.password, session=session
-            )
+            token = await melcloud_module.login(config.email, config.password, session=session)
         except AttributeError as exc:
             # pymelcloud raises AttributeError when LoginData is None (bad creds).
-            raise MelCloudAPIError(
-                "MELCloud login failed: invalid email or password."
-            ) from exc
+            raise MelCloudAPIError("MELCloud login failed: invalid email or password.") from exc
         except Exception as exc:
             status = getattr(exc, "status", None)
             if status == 429:
@@ -405,16 +447,12 @@ async def _fetch_atw_energy_async(
         try:
             devices_by_type = await melcloud_module.get_devices(token, session=session)
         except Exception as exc:
-            raise MelCloudAPIError(
-                f"Failed to list MELCloud devices: {exc}"
-            ) from exc
+            raise MelCloudAPIError(f"Failed to list MELCloud devices: {exc}") from exc
 
         atw_devices = devices_by_type.get(melcloud_module.DEVICE_TYPE_ATW, [])
         if not atw_devices:
             found_types = [
-                f"{dtype}: {len(devs)}"
-                for dtype, devs in devices_by_type.items()
-                if devs
+                f"{dtype}: {len(devs)}" for dtype, devs in devices_by_type.items() if devs
             ]
             found_summary = ", ".join(found_types) if found_types else "none"
             raise MelCloudAPIError(
@@ -434,9 +472,7 @@ async def _fetch_atw_energy_async(
         if device_id is not None:
             selected_devices = [d for d in atw_devices if d.device_id == device_id]
             if not selected_devices:
-                raise MelCloudAPIError(
-                    f"Requested MELCloud device ID {device_id} was not found."
-                )
+                raise MelCloudAPIError(f"Requested MELCloud device ID {device_id} was not found.")
         else:
             selected_devices = atw_devices
 
@@ -449,6 +485,10 @@ async def _fetch_atw_energy_async(
                 "cooling_kwh": 0.0,
                 "other_kwh": 0.0,
                 "heat_pump_kwh": 0.0,
+                "heating_produced_kwh": 0.0,
+                "hot_water_produced_kwh": 0.0,
+                "cooling_produced_kwh": 0.0,
+                "heat_produced_kwh": 0.0,
             }
         )
 
@@ -460,9 +500,7 @@ async def _fetch_atw_energy_async(
                     await asyncio.sleep(chunk_delay_seconds)
 
                 api_from = (
-                    chunk_start - timedelta(days=1)
-                    if chunk_start == chunk_end
-                    else chunk_start
+                    chunk_start - timedelta(days=1) if chunk_start == chunk_end else chunk_start
                 )
                 report = await _post_energy_report(
                     session,
@@ -479,11 +517,8 @@ async def _fetch_atw_energy_async(
                     day = row["date"]
                     dev_days_seen.add(day)
                     agg = aggregated_by_day[day]
-                    agg["heating_kwh"] += row["heating_kwh"]
-                    agg["hot_water_kwh"] += row["hot_water_kwh"]
-                    agg["cooling_kwh"] += row["cooling_kwh"]
-                    agg["other_kwh"] += row["other_kwh"]
-                    agg["heat_pump_kwh"] += row["heat_pump_kwh"]
+                    for field in agg:
+                        agg[field] += row.get(field, 0.0)
 
             fallback = _extract_device_today_fallback(dev)
             if (
@@ -492,11 +527,8 @@ async def _fetch_atw_energy_async(
                 and fallback["date"] not in dev_days_seen
             ):
                 agg = aggregated_by_day[fallback["date"]]
-                agg["heating_kwh"] += fallback["heating_kwh"]
-                agg["hot_water_kwh"] += fallback["hot_water_kwh"]
-                agg["cooling_kwh"] += fallback["cooling_kwh"]
-                agg["other_kwh"] += fallback["other_kwh"]
-                agg["heat_pump_kwh"] += fallback["heat_pump_kwh"]
+                for field in agg:
+                    agg[field] += fallback.get(field, 0.0)
 
         daily_records = [
             {
@@ -506,6 +538,10 @@ async def _fetch_atw_energy_async(
                 "cooling_kwh": round(vals["cooling_kwh"], 4),
                 "other_kwh": round(vals["other_kwh"], 4),
                 "heat_pump_kwh": round(vals["heat_pump_kwh"], 4),
+                "heating_produced_kwh": round(vals["heating_produced_kwh"], 4),
+                "hot_water_produced_kwh": round(vals["hot_water_produced_kwh"], 4),
+                "cooling_produced_kwh": round(vals["cooling_produced_kwh"], 4),
+                "heat_produced_kwh": round(vals["heat_produced_kwh"], 4),
             }
             for day, vals in sorted(aggregated_by_day.items())
         ]

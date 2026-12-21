@@ -81,17 +81,29 @@ class TestAnalytics(unittest.TestCase):
             generate_demo_data(date(2026, 4, 5), date(2026, 4, 1))
 
     def test_demo_data_is_deterministic_and_consistent(self) -> None:
-        hh1, oct1, mel1 = generate_demo_data(date(2026, 1, 1), date(2026, 1, 5))
-        hh2, oct2, mel2 = generate_demo_data(date(2026, 1, 1), date(2026, 1, 5))
+        hh1, oct1, mel1, wx1 = generate_demo_data(date(2026, 1, 1), date(2026, 1, 5))
+        hh2, oct2, mel2, wx2 = generate_demo_data(date(2026, 1, 1), date(2026, 1, 5))
         self.assertEqual(oct1, oct2)
         self.assertEqual(mel1, mel2)
+        self.assertEqual(wx1, wx2)
         self.assertEqual(len(hh1), 5 * 48)
         self.assertEqual(len(hh2), 5 * 48)
 
-        combined = combine_daily_consumption(oct1, mel1, date(2026, 1, 1), date(2026, 1, 5))
+        combined = combine_daily_consumption(
+            oct1, mel1, date(2026, 1, 1), date(2026, 1, 5), weather_daily=wx1
+        )
         for row in combined:
             self.assertGreater(row["total_house_kwh"], row["heat_pump_kwh"])
             self.assertGreater(row["remaining_household_kwh"], 0.0)
+            self.assertIsNotNone(row["daily_cop"])
+            self.assertIsNotNone(row["total_cost_gbp"])
+            self.assertIsNotNone(row["temp_mean_c"])
+
+        summary = summarize_consumption(combined)
+        self.assertIsNotNone(summary["scop"])
+        self.assertGreater(summary["scop"] or 0.0, 2.0)
+        self.assertIsNotNone(summary["total_cost_gbp"])
+        self.assertIsNotNone(summary["avg_temp_c"])
 
 
 if __name__ == "__main__":

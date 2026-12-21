@@ -56,10 +56,11 @@ ruff check --fix src tests
 
 1. Update `__version__` in `src/energy_consumption/_version.py`.
 2. Update `CHANGELOG.md` with the new version section and release date.
-3. Verify the package builds cleanly:
+3. Verify the Python and Ubuntu `.deb` packages build cleanly:
    ```bash
    python -m build
    twine check dist/*
+   bash packaging/deb/build_deb.sh
    ```
 4. Commit, tag, and push the version tag to trigger the GitHub Actions release workflow:
    ```bash

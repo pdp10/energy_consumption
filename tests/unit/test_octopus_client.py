@@ -13,7 +13,12 @@ from energy_consumption.octopus_client import (
     OctopusAPIError,
     OctopusConfig,
     aggregate_daily_consumption,
+    apply_tariff_costs,
+    extract_product_code,
+    fetch_account_electricity_tariff,
     fetch_half_hourly_consumption,
+    fetch_standing_charge,
+    fetch_tariff_unit_rates,
 )
 
 
@@ -49,9 +54,7 @@ class TestOctopusClient(unittest.TestCase):
 
     def test_invalid_max_pages_raises_value_error(self) -> None:
         with self.assertRaises(ValueError):
-            fetch_half_hourly_consumption(
-                self.cfg, date(2026, 6, 1), date(2026, 6, 2), max_pages=0
-            )
+            fetch_half_hourly_consumption(self.cfg, date(2026, 6, 1), date(2026, 6, 2), max_pages=0)
 
     def test_pagination_timezone_dedup_and_daily_aggregation(self) -> None:
         page1 = {
@@ -172,6 +175,107 @@ class TestOctopusClient(unittest.TestCase):
                 session=mock_session,
                 max_pages=2,
             )
+
+    def test_tariff_discovery_rates_standing_charge_and_cost_calculation(self) -> None:
+        self.assertEqual(extract_product_code("E-1R-COSY-22-12-08-C"), "COSY-22-12-08")
+        with self.assertRaises(ValueError):
+            extract_product_code("BAD")
+
+        cfg = OctopusConfig(
+            api_key="sk_live_test",
+            mpan="1234567890123",
+            serial="12A3456789",
+            account_number="A-1234ABCD",
+        )
+        mock_session = MagicMock()
+        mock_session.get.return_value = _FakeResponse(
+            200,
+            {
+                "properties": [
+                    {
+                        "electricity_meter_points": [
+                            {
+                                "mpan": "1234567890123",
+                                "agreements": [
+                                    {
+                                        "tariff_code": "E-1R-COSY-22-12-08-C",
+                                        "valid_from": "2026-01-01T00:00:00Z",
+                                        "valid_to": None,
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            },
+        )
+        tariff = fetch_account_electricity_tariff(cfg, session=mock_session)
+        assert tariff is not None
+        self.assertEqual(tariff.product_code, "COSY-22-12-08")
+        self.assertEqual(tariff.tariff_code, "E-1R-COSY-22-12-08-C")
+
+        mock_session.get.return_value = _FakeResponse(
+            200,
+            {
+                "next": None,
+                "results": [
+                    {
+                        "valid_from": "2026-06-01T00:00:00Z",
+                        "valid_to": "2026-06-01T01:00:00Z",
+                        "value_inc_vat": 10.0,
+                    },
+                    {
+                        "valid_from": "2026-06-01T01:00:00Z",
+                        "valid_to": None,
+                        "value_inc_vat": 30.0,
+                    },
+                ],
+            },
+        )
+        rates = fetch_tariff_unit_rates(
+            "COSY-22-12-08",
+            "E-1R-COSY-22-12-08-C",
+            date(2026, 6, 1),
+            date(2026, 6, 1),
+            session=mock_session,
+        )
+        self.assertEqual(len(rates), 2)
+
+        mock_session.get.return_value = _FakeResponse(
+            200,
+            {
+                "results": [
+                    {
+                        "valid_from": "2026-01-01T00:00:00Z",
+                        "valid_to": None,
+                        "value_inc_vat": 60.0,
+                    }
+                ]
+            },
+        )
+        sc = fetch_standing_charge("COSY-22-12-08", "E-1R-COSY-22-12-08-C", session=mock_session)
+        self.assertAlmostEqual(sc or 0.0, 60.0)
+
+        from datetime import datetime, timezone
+
+        hh_sample = [
+            {
+                "date": date(2026, 6, 1),
+                "interval_start_utc": datetime(2026, 6, 1, 0, 30, tzinfo=timezone.utc),
+                "consumption_kwh": 2.0,  # @ 10p = £0.20
+            },
+            {
+                "date": date(2026, 6, 1),
+                "interval_start_utc": datetime(2026, 6, 1, 1, 30, tzinfo=timezone.utc),
+                "consumption_kwh": 2.0,  # @ 30p = £0.60
+            },
+        ]
+        enriched = apply_tariff_costs(hh_sample, unit_rates=rates)
+        daily = aggregate_daily_consumption(enriched, standing_charge_p=60.0)
+        self.assertAlmostEqual(daily[0]["usage_cost_gbp"], 0.80)
+        self.assertAlmostEqual(daily[0]["standing_charge_gbp"], 0.60)
+        self.assertAlmostEqual(daily[0]["total_cost_gbp"], 1.40)
+        self.assertAlmostEqual(daily[0]["avg_unit_rate_p"], 20.0)
 
 
 if __name__ == "__main__":
